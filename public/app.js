@@ -92,17 +92,21 @@ async function shrinkPhoto(file) {
 function sendSheet(title, c, text) {
   let photo = null;
   const err = h('p', { class: 'error', role: 'alert' }), slot = h('div'), send = h('div', { class: 'actions' });
-  const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
-    const chosen = input.files[0]; input.value = '';
+  const onchange = async (e) => {
+    const chosen = e.target.files[0]; e.target.value = '';
     if (!chosen) return;
     err.textContent = '';
     try {
       const next = await shrinkPhoto(chosen);
       if (!navigator.canShare?.({ files: [next.file] })) throw new Error('This browser cannot send pictures. Open WhatsApp and attach it there, or use Khata in Chrome or Safari on your phone.');
       photo = next;
-    } catch (e) { err.textContent = e.message; }
+    } catch (x) { err.textContent = x.message; }
     draw();
-  } });
+  };
+  // Separate inputs, because many Android phones offer only the gallery unless the camera is asked for.
+  const gallery = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange });
+  const camera = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange });
+  const onPhone = matchMedia('(pointer: coarse)').matches;
   const share = async () => {
     err.textContent = '';
     const message = `${text}\n\nKhata#${c.id}`;
@@ -113,13 +117,15 @@ function sendSheet(title, c, text) {
   const draw = () => {
     slot.replaceChildren(...(photo ? [photo.canvas, h('p', { class: 'soft' }, `Choose WhatsApp, then ${c.name}. If the message is missing, paste it: it is already copied.`)] : []));
     send.replaceChildren(
-      h('button', { class: 'btn', type: 'button', onclick: () => input.click() }, photo ? 'Change picture' : 'Add picture'),
+      ...(photo ? [] : [
+        ...(onPhone ? [h('button', { class: 'btn', type: 'button', onclick: () => camera.click() }, 'Take photo')] : []),
+        h('button', { class: 'btn', type: 'button', onclick: () => gallery.click() }, onPhone ? 'Choose from gallery' : 'Add picture')]),
       ...(photo ? [h('button', { class: 'btn', type: 'button', onclick: () => { photo = null; draw(); } }, 'Remove picture')] : []),
       photo ? h('button', { class: 'btn payment', type: 'button', onclick: share }, 'Send with picture')
         : h('a', { class: 'btn payment', target: '_blank', rel: 'noopener', href: waLink(c, text), onclick: () => setTimeout(closeSheet) }, 'Send on WhatsApp'));
   };
   draw();
-  openSheet(h('h2', {}, title), h('p', { class: 'message', dir: 'auto' }, text), input, slot, err, send,
+  openSheet(h('h2', {}, title), h('p', { class: 'message', dir: 'auto' }, text), camera, gallery, slot, err, send,
     h('button', { class: 'btn wide', type: 'button', onclick: closeSheet }, 'Close'));
 }
 

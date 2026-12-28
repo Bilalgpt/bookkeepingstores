@@ -167,3 +167,13 @@ test('disconnection is shown to the owner', async () => {
   await update('PARTNER_REMOVED', 'PARTNER', now, { waba_info: { waba_id: '5550001' } }); assert.deepEqual(await status(), [false, 'disconnected']);
   assert.equal((await b('GET', '/api/customers')).data.customers.length, 3);
 });
+
+test('sign-up limit is per visitor behind a proxy', async () => {
+  const proxied = createApp({ db: openDb(':memory:'), config: { ...config, trustProxy: true }, graph, send: async () => {} });
+  await new Promise((r) => proxied.listen(0, '127.0.0.1', r));
+  const signup = async (ip) => (await fetch(`http://127.0.0.1:${proxied.address().port}/api/signup`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': ip }, body: '{}' })).status;
+  for (let i = 0; i < 10; i++) assert.equal(await signup('1.1.1.1'), 400);
+  assert.equal(await signup('1.1.1.1'), 429);
+  assert.equal(await signup('2.2.2.2'), 400);
+  proxied.closeAllConnections(); proxied.close();
+});

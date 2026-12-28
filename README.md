@@ -15,6 +15,15 @@ All data is in `data/khata.db`. Back up that folder. To reset a forgotten passwo
 
     npm run admin -- set-password 03001234567 newpassword
 
+## Put it online with Railway
+
+1. Create a service from this repo. `railway.json` holds the start command and health check.
+2. Add a **Volume** mounted at `/data`. Without it, every deploy erases all records.
+3. Set the variables `HOST=0.0.0.0`, `DB_PATH=/data/khata.db`, `TIMEZONE=Asia/Karachi` and `TRUST_PROXY=1`. WhatsApp values go here too, never in the repo.
+4. Generate a domain under Settings > Networking.
+
+Run one copy only, because the database is a single file.
+
 ## WhatsApp
 
 ### 1. Send from the app (works now, no setup)

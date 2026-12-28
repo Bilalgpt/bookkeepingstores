@@ -216,7 +216,7 @@ export function createApp({ db, config, send, graph = makeGraph(config) }) {
     const open = publicRoutes[`${req.method} ${pathname}`];
     if (open) {
       const login = (id) => auth.cookie(auth.createSession(db, id), secure);
-      return reply(200, {}, { 'set-cookie': await open({ body, login, ip: req.socket.remoteAddress }) });
+      return reply(200, {}, { 'set-cookie': await open({ body, login, ip: (config.trustProxy && req.headers['x-real-ip']) || req.socket.remoteAddress }) });
     }
     if (pathname === '/api/logout' && req.method === 'POST') {
       auth.endSession(db, token);

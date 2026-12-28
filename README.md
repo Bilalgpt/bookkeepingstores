@@ -29,6 +29,11 @@ All data is in `data/khata.db`. Back up that folder. To reset a forgotten passwo
 
 Run one copy only, because the database is a single file.
 
+## App stores
+
+Ready on the site: `/privacy`, `/delete-account`, Settings > Delete my shop, PNG icons (`node tools/icons.mjs` redraws them) and a no-internet page.
+Set `CONTACT_EMAIL` before submitting: it is shown publicly on those pages. After the Android app exists, set `ANDROID_PACKAGE` and `ANDROID_FINGERPRINTS` (upload key and Play signing key) so it opens full screen.
+
 ## WhatsApp
 
 ### 1. Send from the app (works now, no setup)

@@ -72,7 +72,11 @@ export const UR = {
   'That connected a new number. Try again and choose the number you already use in the WhatsApp Business app.': 'یہ نیا نمبر جڑ گیا۔ دوبارہ کوشش کریں اور وہی نمبر چنیں جو آپ واٹس ایپ بزنس میں استعمال کرتے ہیں۔',
   'Meta reported an error.': 'میٹا کی طرف سے خرابی آئی۔', 'Not connected. You closed the Meta window before finishing.': 'نہیں جڑا۔ آپ نے میٹا کی ونڈو مکمل ہونے سے پہلے بند کر دی۔',
   'Not connected. Press Finish on the last Meta screen.': 'نہیں جڑا۔ میٹا کی آخری سکرین پر Finish دبائیں۔', 'Meta did not confirm the connection. Please try again.': 'میٹا نے کنکشن کی تصدیق نہیں کی۔ دوبارہ کوشش کریں۔',
+  'Privacy policy': 'پرائیویسی پالیسی', 'Delete my shop': 'میری دکان مٹائیں', 'Removes your shop, customers and all entries for good.': 'آپ کی دکان، گاہک اور تمام اندراج ہمیشہ کے لیے مٹ جائیں گے۔',
+  'Delete your shop for good?': 'دکان ہمیشہ کے لیے مٹا دیں؟', 'Delete everything': 'سب کچھ مٹائیں', 'Your password': 'آپ کا پاس ورڈ', 'Your shop was deleted': 'آپ کی دکان مٹا دی گئی',
+  'All customers and entries will be deleted now. Nobody can bring them back. Download your records first if you want a copy.': 'تمام گاہک اور اندراج ابھی مٹ جائیں گے۔ انہیں کوئی واپس نہیں لا سکتا۔ اگر نقل چاہیے تو پہلے ریکارڈ ڈاؤن لوڈ کر لیں۔',
   // Messages from the server
+  'Password is wrong': 'پاس ورڈ غلط ہے',
   'No connection. Nothing was saved.': 'انٹرنیٹ نہیں ہے۔ کچھ محفوظ نہیں ہوا۔', 'Something went wrong': 'کوئی خرابی ہو گئی', 'Something went wrong. Please try again.': 'کوئی خرابی ہو گئی۔ دوبارہ کوشش کریں۔',
   'Please log in': 'پہلے لاگ اِن کریں', 'Phone number or password is wrong': 'فون نمبر یا پاس ورڈ غلط ہے', 'Too many tries. Wait 15 minutes.': 'بہت زیادہ کوششیں ہو گئیں۔ 15 منٹ انتظار کریں۔',
   'That phone number does not look right': 'یہ فون نمبر درست نہیں لگتا', 'Use a password of at least 8 characters': 'کم از کم 8 حروف کا پاس ورڈ رکھیں',

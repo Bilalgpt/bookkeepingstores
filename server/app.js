@@ -9,7 +9,9 @@ import { addCustomer, addEntry, addFromWhatsApp, clearDueIfSettled, dateIn, find
 
 const FILES = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/i18n.js': ['i18n.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
-  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/sw.js': ['sw.js', 'text/javascript'], '/offline.html': ['offline.html', 'text/html'],
+  '/privacy': ['privacy.html', 'text/html'], '/delete-account': ['delete-account.html', 'text/html'],
+  ...Object.fromEntries([180, 192, 512].map((n) => [`/icon-${n}.png`, [`icon-${n}.png`, 'image/png']])),
 };
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = (msg, status = 400) => { throw new HttpError(status, msg); };
@@ -47,6 +49,8 @@ export function createApp({ db, config, send, graph = makeGraph(config) }) {
     ? "; script-src 'self' https://connect.facebook.net; frame-src https://www.facebook.com https://web.facebook.com; connect-src 'self' https://www.facebook.com https://web.facebook.com https://graph.facebook.com; img-src 'self' https://www.facebook.com" : '');
   const handleWebhook = makeWhatsApp(db, config, send);
   const attempts = new Map();
+  const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const contact = config.contactEmail ? `Email <a href="mailto:${escapeHtml(config.contactEmail)}">${escapeHtml(config.contactEmail)}</a>.` : 'Contact the person who gave you Khata.';
   const today = () => dateIn(config.timezone);
   const unique = (fn, msg) => { try { return fn(); } catch (e) { if (/UNIQUE/.test(e.message)) bad(msg, 409); throw e; } };
   const customerOr404 = (store, id) => getCustomer(db, store.id, Number(id)) ?? bad('Customer not found', 404);
@@ -157,6 +161,12 @@ export function createApp({ db, config, send, graph = makeGraph(config) }) {
       db.prepare("UPDATE wa_messages SET status = 'recorded', customer_id = ? WHERE id = ?").run(id, m.id);
       return { customer_id: id };
     })],
+    ['DELETE', /^\/api\/account$/, async ({ store, body }) => {
+      throttle('delete' + store.id);
+      if (!await auth.checkPassword(String(body.password ?? '').slice(0, 200), store.password)) bad('Password is wrong', 403);
+      db.prepare('DELETE FROM stores WHERE id = ?').run(store.id); // customers, entries, messages and logins go with it
+      return {};
+    }],
     ['PUT', /^\/api\/settings$/, ({ store, body }) => {
       const cc = str(body.country_code, 'Country code', 4).replace('+', '');
       if (!/^[1-9]\d{0,2}$/.test(cc)) bad('Country code is not valid');
@@ -205,10 +215,14 @@ export function createApp({ db, config, send, graph = makeGraph(config) }) {
       handleWebhook(JSON.parse(raw)); // a failure returns 500, so Meta retries
       return reply(200, 'OK');
     }
+    // Proves to Android that the store app and this site belong together, so it opens full screen.
+    if (pathname === '/.well-known/assetlinks.json' && config.androidPackage && config.androidFingerprints?.length)
+      return reply(200, [{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: config.androidPackage, sha256_cert_fingerprints: config.androidFingerprints } }]);
     if (FILES[pathname] && req.method === 'GET') {
       const [file, type] = FILES[pathname];
-      const data = await readFile(new URL('../public/' + file, import.meta.url));
-      res.writeHead(200, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
+      let data = await readFile(new URL('../public/' + file, import.meta.url));
+      if (pathname === '/privacy' || pathname === '/delete-account') data = data.toString().replace('{{CONTACT}}', () => contact);
+      res.writeHead(200, { 'content-type': type.startsWith('image/') ? type : type + '; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
         'content-security-policy': csp });
       return res.end(data);
     }

@@ -250,7 +250,8 @@ function authScreen(mode = 'login') {
           field(t('Your mobile number'), 'phone', { type: 'tel', required: true, autocomplete: 'username', placeholder: '0300 1234567' }),
           field(signup ? t('Password (at least 8 characters)') : t('Password'), 'password', { type: 'password', required: true, minlength: signup ? 8 : null, autocomplete: signup ? 'new-password' : 'current-password' }),
         ], async (d) => { await api('POST', mode, d); await start(); }, { cancel: false }),
-        h('button', { class: 'btn wide', onclick: () => authScreen(signup ? 'login' : 'signup') }, signup ? t('I already have a shop') : t('Create a new shop')))));
+        h('button', { class: 'btn wide', onclick: () => authScreen(signup ? 'login' : 'signup') }, signup ? t('I already have a shop') : t('Create a new shop'))),
+      h('a', { class: 'link', href: '/privacy' }, t('Privacy policy'))));
 }
 
 const view = { q: '', filter: 'all', period: 'month', from: '', to: '' };
@@ -427,6 +428,13 @@ async function inboxScreen(seq) {
     }) : h('p', { class: 'empty' }, t('Nothing to check.'))));
 }
 
+function deleteSheet() {
+  openSheet(h('h2', {}, t('Delete your shop for good?')), form(t('Delete everything'), [
+    h('p', { class: 'gap' }, t('All customers and entries will be deleted now. Nobody can bring them back. Download your records first if you want a copy.')),
+    field(t('Your password'), 'password', { type: 'password', required: true, autocomplete: 'current-password' }),
+  ], async (d) => { await api('DELETE', 'account', d); store = null; closeSheet(); location.hash = ''; render(); toast(t('Your shop was deleted')); }, { cls: 'credit' }));
+}
+
 async function settingsScreen(seq) {
   const me = await api('GET', 'me');
   if (seq !== renderSeq) return;
@@ -457,7 +465,10 @@ async function settingsScreen(seq) {
           } }, store.bot_linked ? t('Link another number') : t('Link my WhatsApp'))), linkBox]
           : !store.auto_linked && !store.signup && h('p', { class: 'soft' }, t('Not set up on this server yet. You can still send every entry and reminder to customers on WhatsApp from their page.'))),
       h('section', { class: 'card' }, h('h2', {}, t('Your records')), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/export.csv' }, t('Download as spreadsheet')),
-        h('button', { class: 'btn', onclick: async () => { await api('POST', 'logout'); store = null; location.hash = ''; render(); } }, t('Log out'))))),
+        h('button', { class: 'btn', onclick: async () => { await api('POST', 'logout'); store = null; location.hash = ''; render(); } }, t('Log out'))),
+        h('p', {}, h('a', { class: 'link', href: '/privacy' }, t('Privacy policy')))),
+      h('section', { class: 'card' }, h('h2', {}, t('Delete my shop')), h('p', { class: 'soft' }, t('Removes your shop, customers and all entries for good.')),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: deleteSheet }, t('Delete my shop'))))),
     tabs('#/settings'));
 }
 
@@ -483,5 +494,6 @@ addEventListener('hashchange', () => { closeSheet(); scrollTo(0, 0); render(); }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && store && !$sheet.open && !/INPUT|SELECT/.test(document.activeElement?.tagName) && location.hash !== '#/settings') render();
 });
+navigator.serviceWorker?.register('/sw.js').catch(() => {}); // only for the no-internet page
 applyLang();
 start();

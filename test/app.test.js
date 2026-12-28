@@ -5,7 +5,8 @@ import { openDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
 
 const db = openDb(':memory:'), sent = [];
-const config = { timezone: 'Asia/Karachi', verifyToken: 'v', appSecret: 's', botPhoneNumberId: 'BOT', botNumber: '923000000000', appId: 'APP', configId: 'CFG', apiVersion: 'v27.0' };
+const config = { timezone: 'Asia/Karachi', verifyToken: 'v', appSecret: 's', botPhoneNumberId: 'BOT', botNumber: '923000000000', appId: 'APP', configId: 'CFG', apiVersion: 'v27.0',
+  contactEmail: 'help@example.test', androidPackage: 'test.khata', androidFingerprints: ['AA:BB'] };
 const calls = [];
 let numbers = [{ id: 'STORE_B', display_phone_number: '+92 300 2222222', is_on_biz_app: true }];
 const graph = async (method, path, opts) => {
@@ -195,4 +196,29 @@ test('earnings for chosen days, and reminder dates', async () => {
   assert.equal((await c('POST', `/api/customers/${id}/reminded`)).status, 200);
   const list = (await c('GET', '/api/customers')).data;
   assert.equal(list.customers[0].last_reminded, list.today);
+});
+
+test('deleting a shop removes everything of that shop only', async () => {
+  const count = (table) => db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n;
+  const others = db.prepare("SELECT COUNT(*) n FROM entries e JOIN customers c ON c.id = e.customer_id JOIN stores s ON s.id = c.store_id WHERE s.phone <> '923001111111'").get().n;
+  const id = db.prepare("SELECT id FROM stores WHERE phone = '923001111111'").get().id;
+  assert.ok(db.prepare('SELECT COUNT(*) n FROM wa_messages WHERE store_id = ? AND customer_id IS NOT NULL').get(id).n > 0);
+  assert.equal((await a('DELETE', '/api/account', { password: 'wrong' })).status, 403);
+  assert.equal((await a('GET', '/api/me')).status, 200);
+  assert.equal((await a('DELETE', '/api/account', { password: 'password1' })).status, 200);
+  assert.equal((await a('GET', '/api/me')).status, 401);
+  for (const table of ['customers', 'wa_messages', 'sessions', 'wa_contacts']) assert.equal(db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE store_id = ?`).get(id).n, 0, table);
+  assert.equal(count('entries'), others);
+  assert.ok(others > 0);
+});
+
+test('pages and files the app stores need', async () => {
+  const get = (p) => fetch(base + p);
+  const privacy = await (await get('/privacy')).text();
+  assert.match(privacy, /help@example\.test/); assert.doesNotMatch(privacy, /\{\{/);
+  assert.equal((await get('/delete-account')).status, 200);
+  assert.equal((await get('/icon-512.png')).headers.get('content-type'), 'image/png');
+  assert.equal((await (await get('/.well-known/assetlinks.json')).json())[0].target.package_name, 'test.khata');
+  const manifest = await (await get('/manifest.webmanifest')).json();
+  for (const i of manifest.icons) assert.equal((await get(i.src)).status, 200);
 });

@@ -74,8 +74,11 @@ a.line, button.line { cursor: pointer; min-height: 62px; } a.line:hover, button.
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; } .actions .btn { flex: 1 1 130px; }
 .actions.top { margin-top: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .pair label { min-width: 0; }
+ol.points { list-style: decimal; } .text p { margin-bottom: 14px; } .text h2 { margin-top: 24px; margin-bottom: 8px; } .text ul, .text ol { margin-bottom: 14px; } .text a:not(.btn), .link { text-decoration: underline; }
+.closed .link { display: inline-block; margin-top: 22px; padding: 8px 0; }
 .empty { text-align: center; padding: 44px 16px; color: var(--soft); } .empty .btn { margin-top: 16px; }
 .card { background: var(--page); border: 1px solid var(--rule); border-radius: 4px; padding: 16px 15px; margin-bottom: 16px; }
+.gap { margin-bottom: 16px; }
 .card blockquote { margin: 8px 0 14px; }
 .message, .card blockquote { white-space: pre-wrap; overflow-wrap: anywhere; background: #e0f2e2; border-radius: 12px 12px 3px 12px; padding: 12px 14px; }
 .message { margin-bottom: 14px; }

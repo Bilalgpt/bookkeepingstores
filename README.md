@@ -34,6 +34,19 @@ Run one copy only, because the database is a single file.
 Ready on the site: `/privacy`, `/delete-account`, Settings > Delete my shop, PNG icons (`node tools/icons.mjs` redraws them) and a no-internet page.
 Set `CONTACT_EMAIL` before submitting: it is shown publicly on those pages. After the Android app exists, set `ANDROID_PACKAGE` and `ANDROID_FINGERPRINTS` (upload key and Play signing key) so it opens full screen.
 
+### Android app
+
+`android/` is a small app (`app.khata`) that opens the live site full screen in Chrome. Website changes reach it without a new release.
+It needs JDK 21, Gradle 9.6 or newer and Android SDK 36. The signing key is kept outside this repo and must never be committed.
+
+```
+cd android
+gradle -PkhataKey=<folder>/key.properties :app:bundleRelease :app:assembleRelease
+```
+
+`key.properties` holds `storeFile`, `alias` and `password`. Upload the `.aab` to Play Console; install the `.apk` on a phone to test.
+Raise `versionCode` in `android/app/build.gradle` for every upload. After the first upload, add Play's own signing fingerprint to `ANDROID_FINGERPRINTS`.
+
 ## WhatsApp
 
 ### 1. Send from the app (works now, no setup)

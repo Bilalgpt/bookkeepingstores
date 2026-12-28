@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Khata</string>
+    <string name="provider_authority" translatable="false">app.khata.fileprovider</string>
+</resources>

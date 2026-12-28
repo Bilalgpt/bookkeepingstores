@@ -30,3 +30,16 @@ function png(size) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
 }
 for (const size of [180, 192, 512]) writeFileSync(`public/icon-${size}.png`, png(size));
+
+// Android icon layers: a 108-unit canvas of which phones show about the middle 72
+const RES = 'android/app/src/main/res/', S = 72 / 512, r2 = (v) => Math.round(v * 100) / 100;
+const vector = (rects, size = 108) => `<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="${size}dp" android:height="${size}dp" android:viewportWidth="108" android:viewportHeight="108">\n${
+  rects.map(([x, y, w, h, c]) => `  <path android:fillColor="${c}" android:pathData="M${r2(x)},${r2(y)}h${r2(w)}v${r2(h)}h${r2(-w)}z" />`).join('\n')}\n</vector>\n`;
+const place = ([x, y, w, h, c]) => [18 + x * S, 18 + y * S, w * S, h * S, c];
+const page = RECTS.slice(-8), stitches = [];
+for (let y = 20 - 96 * 2; y < 640; y += 96) stitches.push([66, y, 14, 66, '#f6e9e4'], [-128, y, 208, 14, '#f6e9e4']);
+writeFileSync(RES + 'drawable/icon_cover.xml', vector([[0, 0, 108, 108, '#9b1b27'], [0, 0, 18 + 104 * S, 108, '#741019'], ...stitches.map(place)]));
+writeFileSync(RES + 'drawable/icon_page.xml', vector(page.map(place)));
+writeFileSync(RES + 'drawable/icon_mono.xml', vector(page.slice(1).map(place)));
+writeFileSync(RES + 'drawable/splash.xml', vector(page.map(place), 288));
+writeFileSync(RES + 'mipmap-xxxhdpi/ic_launcher.png', png(192));

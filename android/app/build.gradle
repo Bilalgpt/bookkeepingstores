@@ -1,0 +1,48 @@
+plugins { id 'com.android.application' }
+
+// The one web address the app opens. Changing it needs a new Play Store release.
+def site = 'khata-production-e06217ce.up.railway.app'
+
+// Signing details live outside the repo: gradle -PkhataKey=<folder>/key.properties
+def signing = new Properties()
+if (project.hasProperty('khataKey')) file(project.property('khataKey')).withInputStream { signing.load(it) }
+
+android {
+    namespace = 'app.khata'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'app.khata'
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1        // must go up by one for every Play Store upload
+        versionName = '1.0'
+        manifestPlaceholders = [site: site]
+        resValue 'string', 'site_url', "https://$site/"
+        resValue 'string', 'asset_statements', "[{\\\"relation\\\":[\\\"delegate_permission/common.handle_all_urls\\\"],\\\"target\\\":{\\\"namespace\\\":\\\"web\\\",\\\"site\\\":\\\"https://$site\\\"}}]"
+    }
+    buildFeatures { resValues = true }
+
+    if (!signing.isEmpty()) {
+        signingConfigs {
+            upload {
+                storeFile = file(signing.storeFile)
+                storePassword = signing.password
+                keyAlias = signing.alias
+                keyPassword = signing.password
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (!signing.isEmpty()) signingConfig = signingConfigs.upload
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

@@ -8,7 +8,7 @@ import { connectStore, disconnectStore, makeGraph } from './connect.js';
 import { addCustomer, addEntry, addFromWhatsApp, clearDueIfSettled, dateIn, findByWhatsApp, getCustomer, listCustomers, MAX_AMOUNT, normalizePhone, report } from './ledger.js';
 
 const FILES = {
-  '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
+  '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/i18n.js': ['i18n.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/icon.svg': ['icon.svg', 'image/svg+xml'],
 };
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }

@@ -1,3 +1,5 @@
+import { applyLang, lang, setLang, t } from './i18n.js';
+
 const $app = document.getElementById('app'), $sheet = document.getElementById('sheet'), $toast = document.getElementById('toast');
 let store = null, renderSeq = 0;
 
@@ -21,13 +23,17 @@ async function api(method, path, body) {
   } catch { throw new Error('No connection. Nothing was saved.'); }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && store) { store = null; closeSheet(); render(); }
-  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  if (!res.ok) throw new Error(data.error || t('Something went wrong'));
   return data;
 }
 let toastTimer;
-function toast(msg) { $toast.textContent = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $toast.textContent = ''; }, 3500); }
+function toast(msg) { $toast.textContent = t(msg); clearTimeout(toastTimer); toastTimer = setTimeout(() => { $toast.textContent = ''; }, 3500); }
 const money = (v) => `${store.currency} ${(Math.abs(v) / 100).toLocaleString('en-US', { minimumFractionDigits: v % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
-const day = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const dateText = (d, locale) => new Date(d + 'T00:00').toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+const day = (d) => dateText(d, lang === 'ur' ? 'ur-PK-u-nu-latn' : 'en-GB'); // on screen
+const msgDay = (d) => dateText(d, 'en-GB'); // in messages to customers
+const own = (text) => h('bdi', {}, text); // typed text keeps its own direction
+const toCollect = (n) => t(n === 1 ? 'left to collect from {n} customer' : 'left to collect from {n} customers', { n });
 const toMinor = (s) => Math.round(Number(String(s).replace(/,/g, '')) * 100);
 const monthEnd = (today) => { const [y, m] = today.split('-').map(Number); return `${y}-${String(m).padStart(2, '0')}-${new Date(y, m, 0).getDate()}`; };
 const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
@@ -41,8 +47,8 @@ function form(submitLabel, kids, onsubmit, { cancel = true, cls = 'main' } = {})
   const err = h('p', { class: 'error', role: 'alert' }), btn = h('button', { class: 'btn ' + cls }, submitLabel);
   return h('form', { onsubmit: async (e) => {
     e.preventDefault(); err.textContent = ''; btn.disabled = true;
-    try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
-  } }, kids, err, h('div', { class: 'actions' }, cancel && h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancel'), btn));
+    try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { err.textContent = t(x.message); } finally { btn.disabled = false; }
+  } }, kids, err, h('div', { class: 'actions' }, cancel && h('button', { class: 'btn', type: 'button', onclick: closeSheet }, t('Cancel')), btn));
 }
 function confirmSheet(title, text, label, action) {
   openSheet(h('h2', {}, title), form(label, h('p', {}, text), async () => { await action(); closeSheet(); }));
@@ -58,7 +64,7 @@ function standing(balance) {
 }
 const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 // An entry written for an earlier day gets only its date: the time now would be wrong for it.
-const stamp = (date) => (store.lang === 'ur' ? 'Tareekh: ' : 'Date: ') + day(date) + (date === store.today ? `, ${clock()}` : '');
+const stamp = (date) => (store.lang === 'ur' ? 'Tareekh: ' : 'Date: ') + msgDay(date) + (date === store.today ? `, ${clock()}` : '');
 function entryText(c, kind, amount, note, date) {
   const extra = note ? ` (${note})` : '';
   const line = store.lang === 'ur'
@@ -67,7 +73,7 @@ function entryText(c, kind, amount, note, date) {
   return `${store.name}\n${stamp(date)}\n\n${c.name}, ${line}\n${standing(c.balance)}`;
 }
 function reminderText(c) {
-  const due = c.due_date ? (store.lang === 'ur' ? `\nAdaigi ki tareekh: ${day(c.due_date)}` : `\nPay by: ${day(c.due_date)}`) : '';
+  const due = c.due_date ? (store.lang === 'ur' ? `\nAdaigi ki tareekh: ${msgDay(c.due_date)}` : `\nPay by: ${msgDay(c.due_date)}`) : '';
   return store.lang === 'ur'
     ? `Assalam o Alaikum ${c.name},\n${stamp(store.today)}\n\n${store.name} par aap ka baqi hisaab ${money(c.balance)} hai.${due}\nMeharbani farma kar adaigi kar dein. Shukriya.`
     : `Hello ${c.name},\n${stamp(store.today)}\n\nYour balance at ${store.name} is ${money(c.balance)}.${due}\nPlease pay when you can. Thank you.`;
@@ -77,7 +83,7 @@ function reminderText(c) {
 async function shrinkPhoto(file) {
   const img = await createImageBitmap(file).catch(() => { throw new Error('That picture could not be opened. Try another one.'); });
   const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
-  const canvas = h('canvas', { class: 'photo', role: 'img', 'aria-label': 'Picture to send' });
+  const canvas = h('canvas', { class: 'photo', role: 'img', 'aria-label': t('Picture to send') });
   canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
   const g = canvas.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
@@ -100,7 +106,7 @@ function sendSheet(title, c, text, onsent = () => {}) {
       const next = await shrinkPhoto(chosen);
       if (!navigator.canShare?.({ files: [next.file] })) throw new Error('This browser cannot send pictures. Open WhatsApp and attach it there, or use Khata in Chrome or Safari on your phone.');
       photo = next;
-    } catch (x) { err.textContent = x.message; }
+    } catch (x) { err.textContent = t(x.message); }
     draw();
   };
   // Separate inputs, because many Android phones offer only the gallery unless the camera is asked for.
@@ -112,25 +118,25 @@ function sendSheet(title, c, text, onsent = () => {}) {
     const message = `${text}\n\nKhata#${c.id}`;
     navigator.clipboard?.writeText(message).catch(() => {}); // some phones drop the caption, so it can be pasted
     try { await navigator.share({ files: [photo.file], text: message }); closeSheet(); onsent(); }
-    catch (e) { if (e.name !== 'AbortError') err.textContent = 'The picture could not be shared. Please try again.'; }
+    catch (e) { if (e.name !== 'AbortError') err.textContent = t('The picture could not be shared. Please try again.'); }
   };
   const draw = () => {
-    slot.replaceChildren(...(photo ? [photo.canvas, h('p', { class: 'soft' }, `Choose WhatsApp, then ${c.name}. If the message is missing, paste it: it is already copied.`)] : []));
+    slot.replaceChildren(...(photo ? [photo.canvas, h('p', { class: 'soft' }, t('Choose WhatsApp, then {name}. If the message is missing, paste it: it is already copied.', { name: c.name }))] : []));
     send.replaceChildren(
       ...(photo ? [] : [
-        ...(onPhone ? [h('button', { class: 'btn', type: 'button', onclick: () => camera.click() }, 'Take photo')] : []),
-        h('button', { class: 'btn', type: 'button', onclick: () => gallery.click() }, onPhone ? 'Choose from gallery' : 'Add picture')]),
-      ...(photo ? [h('button', { class: 'btn', type: 'button', onclick: () => { photo = null; draw(); } }, 'Remove picture')] : []),
-      photo ? h('button', { class: 'btn payment', type: 'button', onclick: share }, 'Send with picture')
-        : h('a', { class: 'btn payment', target: '_blank', rel: 'noopener', href: waLink(c, text), onclick: () => { setTimeout(closeSheet); onsent(); } }, 'Send on WhatsApp'));
+        ...(onPhone ? [h('button', { class: 'btn', type: 'button', onclick: () => camera.click() }, t('Take photo'))] : []),
+        h('button', { class: 'btn', type: 'button', onclick: () => gallery.click() }, onPhone ? t('Choose from gallery') : t('Add picture'))]),
+      ...(photo ? [h('button', { class: 'btn', type: 'button', onclick: () => { photo = null; draw(); } }, t('Remove picture'))] : []),
+      photo ? h('button', { class: 'btn payment', type: 'button', onclick: share }, t('Send with picture'))
+        : h('a', { class: 'btn payment', target: '_blank', rel: 'noopener', href: waLink(c, text), onclick: () => { setTimeout(closeSheet); onsent(); } }, t('Send on WhatsApp')));
   };
   draw();
   openSheet(h('h2', {}, title), h('p', { class: 'message', dir: 'auto' }, text), camera, gallery, slot, err, send,
-    h('button', { class: 'btn wide', type: 'button', onclick: closeSheet }, 'Close'));
+    h('button', { class: 'btn wide', type: 'button', onclick: closeSheet }, t('Close')));
 }
 
 function remind(c) {
-  sendSheet('Send reminder', c, reminderText(c), async () => {
+  sendSheet(t('Send reminder'), c, reminderText(c), async () => {
     try { await api('POST', `customers/${c.id}/reminded`); } catch { return; } // only a note of when; the message itself is unaffected
     if (location.hash === '#/reminders') render();
   });
@@ -157,7 +163,7 @@ function metaSignup() {
       if (m?.type !== 'WA_EMBEDDED_SIGNUP') return;
       if (m.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') { waba = String(m.data?.waba_id ?? ''); check(); }
       else if (m.event?.startsWith('FINISH')) finish(reject, new Error('That connected a new number. Try again and choose the number you already use in the WhatsApp Business app.'));
-      else if (m.event === 'ERROR') finish(reject, new Error(m.data?.error_message || 'Meta reported an error.'));
+      else if (m.event === 'ERROR') finish(reject, new Error(m.data?.error_message || t('Meta reported an error.')));
       else if (m.event === 'CANCEL') finish(reject, new Error('Not connected. You closed the Meta window before finishing.'));
     };
     addEventListener('message', listen);
@@ -172,21 +178,21 @@ function metaSignup() {
 }
 function connectSheet() {
   loadSdk().catch((e) => toast(e.message)); // ready before the tap, or the browser blocks the pop-up
-  openSheet(h('h2', {}, 'Connect WhatsApp Business'), form('Continue', [h('ul', { class: 'points' },
-    h('li', {}, 'You keep using the WhatsApp Business app as normal.'),
-    h('li', {}, 'Messages you send about credit or payments are recorded. Other chats are not saved.'),
-    h('li', {}, 'Your WhatsApp contact names are saved here, to name customers.'),
-    h('li', {}, 'WhatsApp turns off disappearing messages, view once, live location and new broadcast lists for this number.'),
-    h('li', {}, 'Open WhatsApp Business at least every 13 days, or WhatsApp disconnects it.'))],
+  openSheet(h('h2', {}, t('Connect WhatsApp Business')), form(t('Continue'), [h('ul', { class: 'points' },
+    h('li', {}, t('You keep using the WhatsApp Business app as normal.')),
+    h('li', {}, t('Messages you send about credit or payments are recorded. Other chats are not saved.')),
+    h('li', {}, t('Your WhatsApp contact names are saved here, to name customers.')),
+    h('li', {}, t('WhatsApp turns off disappearing messages, view once, live location and new broadcast lists for this number.')),
+    h('li', {}, t('Open WhatsApp Business at least every 13 days, or WhatsApp disconnects it.')))],
   async () => {
     if (!window.FB) { await loadSdk(); throw new Error('Ready now. Press Continue again.'); }
     const r = await api('POST', 'whatsapp', await metaSignup());
-    closeSheet(); toast(`Connected ${r.number}` + (r.contacts ? '' : '. Contact names could not be copied.')); render();
+    closeSheet(); toast(t(r.contacts ? 'Connected {n}' : 'Connected {n}. Contact names could not be copied.', { n: r.number })); render();
   }));
 }
 const autoWarning = (status) => ({
-  disconnected: 'WhatsApp was disconnected. Your messages are not being recorded.',
-  paused: 'WhatsApp is paused because your phone changed. Your messages may not be recorded.',
+  disconnected: t('WhatsApp was disconnected. Your messages are not being recorded.'),
+  paused: t('WhatsApp is paused because your phone changed. Your messages may not be recorded.'),
 })[status];
 
 // --- Shared pieces
@@ -204,12 +210,17 @@ function icon(name) {
   p.setAttribute('d', ICONS[name]); svg.append(p);
   return svg;
 }
+// Each language is named in itself, so either reader can find it.
+function langButton(redraw = render) {
+  const other = lang === 'ur' ? 'en' : 'ur';
+  return h('button', { type: 'button', class: 'lang', lang: other, onclick: () => { setLang(other); redraw(); } }, other === 'ur' ? 'اردو' : 'English');
+}
 function cover(title, { back, action, amount, lines = [] } = {}) {
-  return h('header', {}, h('div', { class: 'bar' }, back && h('a', { href: '#/', 'aria-label': 'Back to all customers' }, icon('back')), h('h1', {}, title), action),
+  return h('header', {}, h('div', { class: 'bar' }, back && h('a', { href: '#/', 'aria-label': t('Back to all customers') }, icon('back')), h('h1', {}, title), action ?? (!back && langButton())),
     amount != null && h('div', { class: 'big num' }, money(amount)), lines.filter(Boolean).map((l) => h('p', {}, l)));
 }
 function tabs(active) {
-  return h('nav', { class: 'tabs', 'aria-label': 'Main' }, [['#/', 'book', 'Khata'], ['#/reminders', 'bell', 'Reminders'], ['#/earnings', 'coins', 'Earnings'], ['#/settings', 'gear', 'Settings']]
+  return h('nav', { class: 'tabs', 'aria-label': t('Main') }, [['#/', 'book', t('Khata')], ['#/reminders', 'bell', t('Reminders')], ['#/earnings', 'coins', t('Earnings')], ['#/settings', 'gear', t('Settings')]]
     .map(([href, i, label]) => h('a', { href, 'aria-current': href === active ? 'page' : null }, icon(i), label)));
 }
 function chips(options, current, onpick, label) {
@@ -232,14 +243,14 @@ const cell = (label, v, cls) => h('span', { class: 'num ' + cls }, v ? [h('span'
 function authScreen(mode = 'login') {
   const signup = mode === 'signup';
   $app.replaceChildren(
-    h('div', { class: 'closed' }, h('h1', {}, 'Khata'), h('p', {}, 'Who owes you, who paid, and what is left.'),
-      h('main', { class: 'label' }, h('h2', {}, signup ? 'Create your shop' : 'Log in to your shop'),
-        form(signup ? 'Create shop' : 'Log in', [
-          signup && field('Shop name', 'name', { required: true, maxlength: 100 }),
-          field('Your mobile number', 'phone', { type: 'tel', required: true, autocomplete: 'username', placeholder: '0300 1234567' }),
-          field(signup ? 'Password (at least 8 characters)' : 'Password', 'password', { type: 'password', required: true, minlength: signup ? 8 : null, autocomplete: signup ? 'new-password' : 'current-password' }),
+    h('div', { class: 'closed' }, langButton(() => authScreen(mode)), h('h1', {}, t('Khata')), h('p', {}, t('Who owes you, who paid, and what is left.')),
+      h('main', { class: 'label' }, h('h2', {}, signup ? t('Create your shop') : t('Log in to your shop')),
+        form(signup ? t('Create shop') : t('Log in'), [
+          signup && field(t('Shop name'), 'name', { required: true, maxlength: 100 }),
+          field(t('Your mobile number'), 'phone', { type: 'tel', required: true, autocomplete: 'username', placeholder: '0300 1234567' }),
+          field(signup ? t('Password (at least 8 characters)') : t('Password'), 'password', { type: 'password', required: true, minlength: signup ? 8 : null, autocomplete: signup ? 'new-password' : 'current-password' }),
         ], async (d) => { await api('POST', mode, d); await start(); }, { cancel: false }),
-        h('button', { class: 'btn wide', onclick: () => authScreen(signup ? 'login' : 'signup') }, signup ? 'I already have a shop' : 'Create a new shop'))));
+        h('button', { class: 'btn wide', onclick: () => authScreen(signup ? 'login' : 'signup') }, signup ? t('I already have a shop') : t('Create a new shop')))));
 }
 
 const view = { q: '', filter: 'all', period: 'month', from: '', to: '' };
@@ -255,24 +266,24 @@ async function homeScreen(seq) {
     const q = view.q.toLowerCase().trim(), digits = q.replace(/\D/g, '').replace(/^0/, '');
     const shown = customers.filter((c) => (!q || c.name.toLowerCase().includes(q) || (digits && c.phone?.includes(digits))) && TESTS[view.filter](c));
     if (view.filter !== 'all') shown.sort((a, b) => b.balance - a.balance);
-    filters.replaceChildren(chips([['all', 'All'], ['owes', 'Owes'], ['overdue', 'Overdue']].map(([k, l]) => [k, `${l} ${customers.filter(TESTS[k]).length}`]),
-      view.filter, (k) => { view.filter = k; draw(); filters.querySelector('[aria-pressed=true]').focus(); }, 'Show customers'));
-    list.replaceChildren(shown.length ? ledger(['Customer', store.currency], shown.map((c) => c.balance), shown.map((c) => h('a', { class: 'line', href: '#/c/' + c.id },
-      h('span', {}, h('strong', {}, c.name), h('span', { class: overdue(c) ? 'soft owed' : 'soft' },
-        overdue(c) ? `Overdue since ${day(c.due_date)}` : c.balance > 0 && c.due_date ? `Due ${day(c.due_date)}` : c.last_date ? `Last entry ${day(c.last_date)}` : 'No entries yet')),
-      h('span', {}, h('strong', { class: 'num ' + (c.balance > 0 ? 'owed' : c.balance < 0 ? 'paid' : 'soft') }, plain(c.balance)), h('span', { class: 'soft' }, c.balance > 0 ? 'left' : c.balance < 0 ? 'advance' : 'clear')))))
-      : h('p', { class: 'empty' }, 'No customers match.'));
+    filters.replaceChildren(chips([['all', t('All')], ['owes', t('Owes')], ['overdue', t('Overdue')]].map(([k, l]) => [k, `${l} ${customers.filter(TESTS[k]).length}`]),
+      view.filter, (k) => { view.filter = k; draw(); filters.querySelector('[aria-pressed=true]').focus(); }, t('Show customers')));
+    list.replaceChildren(shown.length ? ledger([t('Customer'), store.currency], shown.map((c) => c.balance), shown.map((c) => h('a', { class: 'line', href: '#/c/' + c.id },
+      h('span', {}, h('strong', {}, own(c.name)), h('span', { class: overdue(c) ? 'soft owed' : 'soft' },
+        overdue(c) ? t('Overdue since {d}', { d: day(c.due_date) }) : c.balance > 0 && c.due_date ? t('Due {d}', { d: day(c.due_date) }) : c.last_date ? t('Last entry {d}', { d: day(c.last_date) }) : t('No entries yet'))),
+      h('span', {}, h('strong', { class: 'num ' + (c.balance > 0 ? 'owed' : c.balance < 0 ? 'paid' : 'soft') }, plain(c.balance)), h('span', { class: 'soft' }, c.balance > 0 ? t('left') : c.balance < 0 ? t('advance') : t('clear'))))))
+      : h('p', { class: 'empty' }, t('No customers match.')));
   };
   if (customers.length) draw();
   $app.replaceChildren(
-    cover(store.name, { amount: owed, lines: [debtors ? `left to collect from ${debtors} customer${debtors > 1 ? 's' : ''}` : 'Nothing to collect'] }),
+    cover(own(store.name), { amount: owed, lines: [debtors ? toCollect(debtors) : t('Nothing to collect')] }),
     h('main', {},
       autoWarning(auto_status) && h('a', { class: 'notice', href: '#/settings' }, autoWarning(auto_status)),
-      review > 0 && h('a', { class: 'notice', href: '#/inbox' }, `${review} WhatsApp message${review > 1 ? 's need' : ' needs'} your check`),
+      review > 0 && h('a', { class: 'notice', href: '#/inbox' }, t(review > 1 ? '{n} WhatsApp messages need your check' : '{n} WhatsApp message needs your check', { n: review })),
       customers.length ? [h('div', { class: 'tools' },
-        h('input', { type: 'search', placeholder: 'Search name or number', 'aria-label': 'Search customers', value: view.q, oninput: (e) => { view.q = e.target.value; draw(); } }),
-        h('button', { class: 'btn main', 'aria-label': 'Add customer', onclick: () => customerSheet() }, icon('plus'), 'Add')), filters, list]
-        : h('div', { class: 'empty' }, h('p', {}, 'Your khata is empty. Add a customer, then write down what they take and pay.'), h('button', { class: 'btn main', onclick: () => customerSheet() }, icon('plus'), 'Add first customer'))),
+        h('input', { type: 'search', placeholder: t('Search name or number'), 'aria-label': t('Search customers'), value: view.q, oninput: (e) => { view.q = e.target.value; draw(); } }),
+        h('button', { class: 'btn main', 'aria-label': t('Add customer'), onclick: () => customerSheet() }, icon('plus'), t('Add'))), filters, list]
+        : h('div', { class: 'empty' }, h('p', {}, t('Your khata is empty. Add a customer, then write down what they take and pay.')), h('button', { class: 'btn main', onclick: () => customerSheet() }, icon('plus'), t('Add first customer')))),
     tabs('#/'));
 }
 // --- Earnings for a period
@@ -289,28 +300,28 @@ async function earningsScreen(seq) {
   const r = await api('GET', `report?from=${from}&to=${to}`);
   if (seq !== renderSeq) return;
   store.today = r.today;
-  const pick = chips(Object.entries(PERIODS).map(([k, [label]]) => [k, label]), view.period, (k) => {
+  const pick = chips(Object.entries(PERIODS).map(([k, [label]]) => [k, t(label)]), view.period, (k) => {
     if (k === 'custom' && view.period !== 'custom') [view.from, view.to] = [from, to]; // start from the days already showing
     view.period = k; render();
-  }, 'Choose the time');
+  }, t('Choose the time'));
   const err = h('p', { class: 'error', role: 'alert' });
   const dayInput = (label, key) => h('label', {}, label, h('input', { type: 'date', value: view[key], max: store.today, onchange: (e) => {
     if (!e.target.value) return;
     view[key] = e.target.value;
-    if (view.from > view.to) err.textContent = 'The first day must be before the last day.'; else render();
+    if (view.from > view.to) err.textContent = t('The first day must be before the last day.'); else render();
   } }));
   $app.replaceChildren(
-    cover('Earnings', { amount: r.received, lines: ['received from customers', from === to ? day(from) : `${day(from)} to ${day(to)}`] }),
+    cover(t('Earnings'), { amount: r.received, lines: [t('received from customers'), from === to ? day(from) : t('{a} to {b}', { a: day(from), b: day(to) })] }),
     h('main', {}, pick,
-      view.period === 'custom' && h('div', { class: 'pair' }, dayInput('From', 'from'), dayInput('To', 'to')), err,
+      view.period === 'custom' && h('div', { class: 'pair' }, dayInput(t('From'), 'from'), dayInput(t('To'), 'to')), err,
       h('div', { class: 'ledger totals' },
-        h('div', { class: 'line open' }, h('span', {}, 'Given on credit in this time'), h('strong', { class: 'num' }, money(r.credit))),
-        h('a', { class: 'line open', href: '#/reminders' }, h('span', {}, h('strong', {}, 'Left to collect now'), h('span', { class: 'soft' }, 'Send reminders')), h('strong', { class: 'num owed' }, money(r.left)))),
-      r.customers.length ? ledger(['Customer', `Took ${store.currency}`, `Paid ${store.currency}`], [r.credit, r.received], [
-        h('div', { class: 'line total' }, h('span', {}, 'Total'), cell('Took', r.credit, 'owed'), cell('Paid', r.received, 'paid')),
-        r.customers.map((c) => h(c.archived ? 'div' : 'a', { class: 'line', href: c.archived ? null : '#/c/' + c.id }, h('strong', {}, c.name), cell('Took', c.credit, 'owed'), cell('Paid', c.received, 'paid')))].flat())
-        : h('p', { class: 'empty' }, 'No entries in these days.'),
-      h('p', { class: 'soft foot' }, 'This counts payments recorded in Khata. It does not include cash sales or show profit.')),
+        h('div', { class: 'line open' }, h('span', {}, t('Given on credit in this time')), h('strong', { class: 'num' }, money(r.credit))),
+        h('a', { class: 'line open', href: '#/reminders' }, h('span', {}, h('strong', {}, t('Left to collect now')), h('span', { class: 'soft' }, t('Send reminders'))), h('strong', { class: 'num owed' }, money(r.left)))),
+      r.customers.length ? ledger([t('Customer'), t('Took {c}', { c: store.currency }), t('Paid {c}', { c: store.currency })], [r.credit, r.received], [
+        h('div', { class: 'line total' }, h('span', {}, t('Total')), cell(t('Took'), r.credit, 'owed'), cell(t('Paid'), r.received, 'paid')),
+        r.customers.map((c) => h(c.archived ? 'div' : 'a', { class: 'line', href: c.archived ? null : '#/c/' + c.id }, h('strong', {}, own(c.name)), cell(t('Took'), c.credit, 'owed'), cell(t('Paid'), c.received, 'paid')))].flat())
+        : h('p', { class: 'empty' }, t('No entries in these days.')),
+      h('p', { class: 'soft foot' }, t('This counts payments recorded in Khata. It does not include cash sales or show profit.'))),
     tabs('#/earnings'));
 }
 
@@ -322,27 +333,27 @@ async function remindersScreen(seq) {
   const owing = customers.filter((c) => c.balance > 0), late = (c) => Boolean(c.due_date && c.due_date < today);
   owing.sort((a, b) => (a.last_reminded === today) - (b.last_reminded === today) || late(b) - late(a) || b.balance - a.balance);
   $app.replaceChildren(
-    cover('Reminders', { amount: owing.reduce((s, c) => s + c.balance, 0), lines: [owing.length ? `left to collect from ${owing.length} customer${owing.length === 1 ? '' : 's'}` : 'Nothing to collect'] }),
+    cover(t('Reminders'), { amount: owing.reduce((s, c) => s + c.balance, 0), lines: [owing.length ? toCollect(owing.length) : t('Nothing to collect')] }),
     h('main', {}, owing.length ? h('div', { class: 'ledger' }, owing.map((c) => h('div', { class: 'line open' },
-      h('a', { class: 'who', href: '#/c/' + c.id }, h('strong', {}, c.name), h('span', { class: 'num owed' }, money(c.balance)),
-        h('span', { class: late(c) ? 'soft owed' : 'soft' }, late(c) ? `Overdue since ${day(c.due_date)}` : c.due_date ? `Due ${day(c.due_date)}` : 'No date set'),
-        c.last_reminded && h('span', { class: 'soft' }, c.last_reminded === today ? 'Reminded today' : `Reminded ${day(c.last_reminded)}`)),
-      h('span', {}, c.phone ? h('button', { class: 'btn small ' + (c.last_reminded === today ? '' : 'payment'), 'aria-label': `Remind ${c.name}`, onclick: () => remind(c) }, c.last_reminded === today ? 'Send again' : 'Remind')
-        : h('button', { class: 'btn small', 'aria-label': `Add number for ${c.name}`, onclick: () => customerSheet(c) }, 'Add number')))))
-      : h('p', { class: 'empty' }, 'Nobody owes you money.')),
+      h('a', { class: 'who', href: '#/c/' + c.id }, h('strong', {}, own(c.name)), h('span', { class: 'num owed' }, money(c.balance)),
+        h('span', { class: late(c) ? 'soft owed' : 'soft' }, late(c) ? t('Overdue since {d}', { d: day(c.due_date) }) : c.due_date ? t('Due {d}', { d: day(c.due_date) }) : t('No date set')),
+        c.last_reminded && h('span', { class: 'soft' }, c.last_reminded === today ? t('Reminded today') : t('Reminded {d}', { d: day(c.last_reminded) }))),
+      h('span', {}, c.phone ? h('button', { class: 'btn small ' + (c.last_reminded === today ? '' : 'payment'), 'aria-label': t('Remind {name}', { name: c.name }), onclick: () => remind(c) }, c.last_reminded === today ? t('Send again') : t('Remind'))
+        : h('button', { class: 'btn small', 'aria-label': t('Add number for {name}', { name: c.name }), onclick: () => customerSheet(c) }, t('Add number'))))))
+      : h('p', { class: 'empty' }, t('Nobody owes you money.'))),
     tabs('#/reminders'));
 }
 
 function customerSheet(c) {
-  const name = field('Name', 'name', { required: true, maxlength: 100, value: c?.name });
-  const phone = field('WhatsApp number', 'phone', { type: 'tel', placeholder: '0300 1234567', value: c?.phone ? '+' + c.phone : '' });
+  const name = field(t('Name'), 'name', { required: true, maxlength: 100, value: c?.name });
+  const phone = field(t('WhatsApp number'), 'phone', { type: 'tel', placeholder: '0300 1234567', value: c?.phone ? '+' + c.phone : '' });
   const pick = !c && navigator.contacts?.select && h('button', { type: 'button', class: 'btn wide', onclick: async () => {
     const [p] = await navigator.contacts.select(['name', 'tel']).catch(() => []);
     if (p) { name.querySelector('input').value = p.name?.[0] ?? ''; phone.querySelector('input').value = p.tel?.[0] ?? ''; }
-  } }, 'Choose from phone contacts');
-  openSheet(h('h2', {}, c ? 'Edit customer' : 'Add customer'), form('Save', [pick, name, phone,
-    field('Note', 'note', { maxlength: 300, placeholder: 'Address, house number…', value: c?.note }),
-    c && field('Promised to pay by', 'due_date', { type: 'date', value: c.due_date })],
+  } }, t('Choose from phone contacts'));
+  openSheet(h('h2', {}, c ? t('Edit customer') : t('Add customer')), form(t('Save'), [pick, name, phone,
+    field(t('Note'), 'note', { maxlength: 300, placeholder: t('Address, house number…'), value: c?.note }),
+    c && field(t('Promised to pay by'), 'due_date', { type: 'date', value: c.due_date })],
   async (d) => {
     const r = c ? await api('PUT', 'customers/' + c.id, d) : await api('POST', 'customers', d);
     closeSheet(); go('#/c/' + (c?.id ?? r.id));
@@ -351,19 +362,19 @@ function customerSheet(c) {
 
 function entrySheet(c, kind) {
   const credit = kind === 'credit';
-  const due = field('Will pay by', 'due_date', { type: 'date', value: c.due_date });
-  openSheet(h('h2', {}, credit ? `${c.name} took on credit` : `${c.name} paid`), form(credit ? 'Save credit' : 'Save payment', [
-    field(`Amount (${store.currency})`, 'amount', { class: 'amount num', inputmode: 'decimal', required: true, autocomplete: 'off', autofocus: true }),
-    field(credit ? 'What did they take?' : 'Note', 'note', { maxlength: 300, placeholder: credit ? 'Sugar, flour…' : 'Cash, JazzCash…' }),
-    h('div', { class: credit ? 'pair' : '' }, field('Date', 'date', { type: 'date', required: true, value: store.today }), credit && due),
-    credit && h('button', { type: 'button', class: 'chip under', onclick: () => { due.querySelector('input').value = monthEnd(store.today); } }, 'Will pay at month end'),
+  const due = field(t('Will pay by'), 'due_date', { type: 'date', value: c.due_date });
+  openSheet(h('h2', {}, t(credit ? '{name} took on credit' : '{name} paid', { name: c.name })), form(credit ? t('Save credit') : t('Save payment'), [
+    field(t('Amount ({c})', { c: store.currency }), 'amount', { class: 'amount num', inputmode: 'decimal', required: true, autocomplete: 'off', autofocus: true }),
+    field(credit ? t('What did they take?') : t('Note'), 'note', { maxlength: 300, placeholder: credit ? t('Sugar, flour…') : t('Cash, JazzCash…') }),
+    h('div', { class: credit ? 'pair' : '' }, field(t('Date'), 'date', { type: 'date', required: true, value: store.today }), credit && due),
+    credit && h('button', { type: 'button', class: 'chip under', onclick: () => { due.querySelector('input').value = monthEnd(store.today); } }, t('Will pay at month end')),
   ], async (d) => {
     const amount = toMinor(d.amount);
     if (!(amount > 0)) throw new Error('Enter an amount above zero');
     const { customer } = await api('POST', `customers/${c.id}/entries`, { ...d, kind, amount });
     render();
     if (!customer.phone) { closeSheet(); return toast('Saved'); }
-    sendSheet('Saved. Send it to the customer?', customer, entryText(customer, kind, amount, d.note.trim(), d.date));
+    sendSheet(t('Saved. Send it to the customer?'), customer, entryText(customer, kind, amount, d.note.trim(), d.date));
   }, { cls: kind }));
   $sheet.querySelector('form').classList.add('for-' + kind);
 }
@@ -375,78 +386,78 @@ async function customerScreen(seq, id) {
   let run = 0, took = 0, paid = 0;
   for (const e of entries) { if (e.kind === 'credit') { run += e.amount; took += e.amount; } else { run -= e.amount; paid += e.amount; } e.after = run; }
   $app.replaceChildren(
-    cover(c.name, { back: true, action: h('button', { 'aria-label': 'Edit customer', onclick: () => customerSheet(c) }, icon('edit')), amount: c.balance,
-      lines: [c.balance > 0 ? 'left to pay' + (c.due_date ? `, ${c.due_date < today ? 'overdue since' : 'due'} ${day(c.due_date)}` : '') : c.balance < 0 ? 'paid in advance' : 'Account is clear', c.note] }),
+    cover(own(c.name), { back: true, action: h('button', { 'aria-label': t('Edit customer'), onclick: () => customerSheet(c) }, icon('edit')), amount: c.balance,
+      lines: [c.balance > 0 ? t(!c.due_date ? 'left to pay' : c.due_date < today ? 'left to pay, overdue since {d}' : 'left to pay, due {d}', { d: c.due_date && day(c.due_date) }) : c.balance < 0 ? t('paid in advance') : t('Account is clear'), c.note && own(c.note)] }),
     h('main', {},
       h('div', { class: 'actions top' },
-        c.phone && c.balance > 0 && h('button', { class: 'btn', onclick: () => remind(c) }, icon('bell'), 'Remind'),
-        c.phone && h('a', { class: 'btn', href: 'tel:+' + c.phone }, icon('phone'), 'Call'),
-        !c.phone && h('button', { class: 'btn', onclick: () => customerSheet(c) }, icon('plus'), 'Add WhatsApp number')),
-      entries.length ? ledger(['Details', `Took ${store.currency}`, `Paid ${store.currency}`], [took, paid], [
-        h('div', { class: 'line total' }, h('span', {}, 'Total'), cell('Took', took, 'owed'), cell('Paid', paid, 'paid')),
+        c.phone && c.balance > 0 && h('button', { class: 'btn', onclick: () => remind(c) }, icon('bell'), t('Remind')),
+        c.phone && h('a', { class: 'btn', href: 'tel:+' + c.phone }, icon('phone'), t('Call')),
+        !c.phone && h('button', { class: 'btn', onclick: () => customerSheet(c) }, icon('plus'), t('Add WhatsApp number'))),
+      entries.length ? ledger([t('Details'), t('Took {c}', { c: store.currency }), t('Paid {c}', { c: store.currency })], [took, paid], [
+        h('div', { class: 'line total' }, h('span', {}, t('Total')), cell(t('Took'), took, 'owed'), cell(t('Paid'), paid, 'paid')),
         entries.toReversed().map((e) => h('button', { class: 'line', onclick: () => entryDetail(e) },
-          h('span', {}, h('strong', {}, e.note || (e.kind === 'credit' ? 'Credit' : 'Payment')), h('span', { class: 'soft' }, day(e.date) + (e.whatsapp ? ', from WhatsApp' : '')),
-            h('span', { class: 'soft num' }, e.after < 0 ? `Advance ${money(e.after)}` : `Left ${money(e.after)}`)),
-          cell('Took', e.kind === 'credit' && e.amount, 'owed'), cell('Paid', e.kind === 'payment' && e.amount, 'paid')))].flat())
-        : h('p', { class: 'empty' }, 'No entries yet. Write down what they took or paid below.'),
-      c.balance === 0 && h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => confirmSheet('Remove customer?', `${c.name} will no longer appear in your list.`, 'Remove', async () => { await api('DELETE', 'customers/' + c.id); go('#/'); }) }, 'Remove customer'))),
+          h('span', {}, h('strong', {}, e.note ? own(e.note) : (e.kind === 'credit' ? t('Credit') : t('Payment'))), h('span', { class: 'soft' }, e.whatsapp ? t('{d}, from WhatsApp', { d: day(e.date) }) : day(e.date)),
+            h('span', { class: 'soft num' }, e.after < 0 ? t('Advance {m}', { m: money(e.after) }) : t('Left {m}', { m: money(e.after) }))),
+          cell(t('Took'), e.kind === 'credit' && e.amount, 'owed'), cell(t('Paid'), e.kind === 'payment' && e.amount, 'paid')))].flat())
+        : h('p', { class: 'empty' }, t('No entries yet. Write down what they took or paid below.')),
+      c.balance === 0 && h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => confirmSheet(t('Remove customer?'), t('{name} will no longer appear in your list.', { name: c.name }), t('Remove'), async () => { await api('DELETE', 'customers/' + c.id); go('#/'); }) }, t('Remove customer')))),
     h('div', { class: 'dock' },
-      h('button', { class: 'btn credit', onclick: () => entrySheet(c, 'credit') }, 'Took on credit'),
-      h('button', { class: 'btn payment', onclick: () => entrySheet(c, 'payment') }, 'Paid')));
+      h('button', { class: 'btn credit', onclick: () => entrySheet(c, 'credit') }, t('Took on credit')),
+      h('button', { class: 'btn payment', onclick: () => entrySheet(c, 'payment') }, t('Paid'))));
 }
 function entryDetail(e) {
-  openSheet(h('h2', {}, `${e.kind === 'credit' ? 'Credit' : 'Payment'} of ${money(e.amount)}`), h('p', {}, day(e.date)), e.note ? h('p', {}, e.note) : '',
-    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: closeSheet }, 'Close'),
-      h('button', { class: 'btn', onclick: () => confirmSheet('Delete this entry?', 'The balance will change. This cannot be undone.', 'Delete entry', async () => { await api('DELETE', 'entries/' + e.id); render(); }) }, 'Delete')));
+  openSheet(h('h2', {}, t(e.kind === 'credit' ? 'Credit of {m}' : 'Payment of {m}', { m: money(e.amount) })), h('p', {}, day(e.date)), e.note ? h('p', {}, own(e.note)) : '',
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: closeSheet }, t('Close')),
+      h('button', { class: 'btn', onclick: () => confirmSheet(t('Delete this entry?'), t('The balance will change. This cannot be undone.'), t('Delete entry'), async () => { await api('DELETE', 'entries/' + e.id); render(); }) }, t('Delete'))));
 }
 
 async function inboxScreen(seq) {
   const items = await api('GET', 'inbox');
   if (seq !== renderSeq) return;
-  const act = async (m, body) => { try { await api('POST', 'inbox/' + m.id, body); toast(body.action === 'ignore' ? 'Ignored' : 'Saved'); render(); } catch (e) { toast(e.message); } };
+  const act = async (m, body) => { try { await api('POST', 'inbox/' + m.id, body); toast(body.action === 'ignore' ? t('Ignored') : t('Saved')); render(); } catch (e) { toast(e.message); } };
   $app.replaceChildren(
-    cover('Check these messages', { back: true, lines: ['They mention money, but it was not clear what to record.'] }),
+    cover(t('Check these messages'), { back: true, lines: [t('They mention money, but it was not clear what to record.')] }),
     h('main', {}, items.length ? items.map((m) => {
       const input = h('input', { class: 'num', inputmode: 'decimal', autocomplete: 'off' });
       const save = (kind) => { const amount = toMinor(input.value); if (!(amount > 0)) { input.focus(); return toast('Enter the amount first'); } act(m, { kind, amount }); };
-      return h('div', { class: 'card' }, h('strong', {}, m.customer_name || (m.peer ? '+' + m.peer : 'Number not shared')), h('p', { class: 'soft' }, day(m.date)), h('blockquote', { dir: 'auto' }, m.body),
-        h('label', {}, `Amount (${store.currency})`, input),
-        h('div', { class: 'actions' }, h('button', { class: 'btn credit', onclick: () => save('credit') }, 'Took on credit'), h('button', { class: 'btn payment', onclick: () => save('payment') }, 'Paid'),
-          h('button', { class: 'btn', onclick: () => act(m, { action: 'ignore' }) }, 'Ignore')));
-    }) : h('p', { class: 'empty' }, 'Nothing to check.')));
+      return h('div', { class: 'card' }, h('strong', {}, m.customer_name ? own(m.customer_name) : (m.peer ? own('+' + m.peer) : t('Number not shared'))), h('p', { class: 'soft' }, day(m.date)), h('blockquote', { dir: 'auto' }, m.body),
+        h('label', {}, t('Amount ({c})', { c: store.currency }), input),
+        h('div', { class: 'actions' }, h('button', { class: 'btn credit', onclick: () => save('credit') }, t('Took on credit')), h('button', { class: 'btn payment', onclick: () => save('payment') }, t('Paid')),
+          h('button', { class: 'btn', onclick: () => act(m, { action: 'ignore' }) }, t('Ignore'))));
+    }) : h('p', { class: 'empty' }, t('Nothing to check.'))));
 }
 
 async function settingsScreen(seq) {
   const me = await api('GET', 'me');
   if (seq !== renderSeq) return;
   store = me;
-  const lang = h('select', { name: 'lang' }, h('option', { value: 'ur' }, 'Roman Urdu'), h('option', { value: 'en' }, 'English')); lang.value = store.lang;
+  const lang = h('select', { name: 'lang' }, h('option', { value: 'ur' }, t('Roman Urdu')), h('option', { value: 'en' }, t('English'))); lang.value = store.lang;
   const linkBox = h('div');
   $app.replaceChildren(
-    cover('Settings', { lines: [store.name] }),
+    cover(t('Settings'), { lines: [own(store.name)] }),
     h('main', {},
-      h('section', { class: 'card' }, h('h2', {}, 'Shop'), form('Save', [field('Shop name', 'name', { required: true, value: store.name }),
-        field('Currency', 'currency', { required: true, maxlength: 6, value: store.currency }), field('Country code', 'country_code', { required: true, inputmode: 'tel', value: '+' + store.country_code }),
-        h('label', {}, 'Language of messages to customers', lang)], async (d) => { await api('PUT', 'settings', d); toast('Saved'); render(); }, { cancel: false })),
-      h('section', { class: 'card' }, h('h2', {}, 'Record by WhatsApp'),
+      h('section', { class: 'card' }, h('h2', {}, t('Shop')), form(t('Save'), [field(t('Shop name'), 'name', { required: true, value: store.name }),
+        field(t('Currency'), 'currency', { required: true, maxlength: 6, value: store.currency }), field(t('Country code'), 'country_code', { required: true, inputmode: 'tel', value: '+' + store.country_code }),
+        h('label', {}, t('Language of messages to customers'), lang)], async (d) => { await api('PUT', 'settings', d); toast('Saved'); render(); }, { cancel: false })),
+      h('section', { class: 'card' }, h('h2', {}, t('Record by WhatsApp')),
         autoWarning(store.auto_status) && h('p', { class: 'notice' }, autoWarning(store.auto_status)),
-        store.auto_linked && [h('p', {}, 'Your WhatsApp Business number is connected. Messages you send to customers are recorded automatically.'),
-          h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => confirmSheet('Stop recording from WhatsApp?',
-            'Your khata stays. To remove the connection fully, also open WhatsApp Business > Settings > Account > Business Platform and tap Disconnect.', 'Stop recording',
-            async () => { await api('DELETE', 'whatsapp'); render(); }) }, 'Stop recording'))],
-        store.signup && (!store.auto_linked || store.auto_status === 'paused') && h('div', { class: 'actions' }, h('button', { class: 'btn main', onclick: connectSheet }, 'Connect WhatsApp Business')),
-        store.bot_number ? [h('p', {}, store.bot_linked ? `Linked to +${store.bot_linked}. Send entries to +${store.bot_number}, for example:` : 'Link your WhatsApp, then record entries by message, for example:'),
+        store.auto_linked && [h('p', {}, t('Your WhatsApp Business number is connected. Messages you send to customers are recorded automatically.')),
+          h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => confirmSheet(t('Stop recording from WhatsApp?'),
+            t('Your khata stays. To remove the connection fully, also open WhatsApp Business > Settings > Account > Business Platform and tap Disconnect.'), t('Stop recording'),
+            async () => { await api('DELETE', 'whatsapp'); render(); }) }, t('Stop recording')))],
+        store.signup && (!store.auto_linked || store.auto_status === 'paused') && h('div', { class: 'actions' }, h('button', { class: 'btn main', onclick: connectSheet }, t('Connect WhatsApp Business'))),
+        store.bot_number ? [h('p', {}, store.bot_linked ? t('Linked to {a}. Send entries to {b}, for example:', { a: '\u2066+' + store.bot_linked + '\u2069', b: '\u2066+' + store.bot_number + '\u2069' }) : t('Link your WhatsApp, then record entries by message, for example:')),
           h('p', {}, h('strong', {}, 'Ali 500 udhaar')), h('p', {}, h('strong', {}, 'Ali 300 wasool')),
           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: async () => {
             try {
               const { code } = await api('POST', 'link-code');
-              linkBox.replaceChildren(h('p', {}, 'Send this from your WhatsApp within 15 minutes:'), h('p', { class: 'code' }, `LINK ${code}`),
-                h('a', { class: 'btn payment wide', target: '_blank', rel: 'noopener', href: `https://wa.me/${store.bot_number}?text=LINK%20${code}` }, 'Open WhatsApp'));
+              linkBox.replaceChildren(h('p', {}, t('Send this from your WhatsApp within 15 minutes:')), h('p', { class: 'code' }, `LINK ${code}`),
+                h('a', { class: 'btn payment wide', target: '_blank', rel: 'noopener', href: `https://wa.me/${store.bot_number}?text=LINK%20${code}` }, t('Open WhatsApp')));
             } catch (e) { toast(e.message); }
-          } }, store.bot_linked ? 'Link another number' : 'Link my WhatsApp')), linkBox]
-          : !store.auto_linked && !store.signup && h('p', { class: 'soft' }, 'Not set up on this server yet. You can still send every entry and reminder to customers on WhatsApp from their page.')),
-      h('section', { class: 'card' }, h('h2', {}, 'Your records'), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/export.csv' }, 'Download as spreadsheet'),
-        h('button', { class: 'btn', onclick: async () => { await api('POST', 'logout'); store = null; location.hash = ''; render(); } }, 'Log out')))),
+          } }, store.bot_linked ? t('Link another number') : t('Link my WhatsApp'))), linkBox]
+          : !store.auto_linked && !store.signup && h('p', { class: 'soft' }, t('Not set up on this server yet. You can still send every entry and reminder to customers on WhatsApp from their page.'))),
+      h('section', { class: 'card' }, h('h2', {}, t('Your records')), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/export.csv' }, t('Download as spreadsheet')),
+        h('button', { class: 'btn', onclick: async () => { await api('POST', 'logout'); store = null; location.hash = ''; render(); } }, t('Log out'))))),
     tabs('#/settings'));
 }
 
@@ -463,7 +474,7 @@ async function render() {
     else await homeScreen(seq);
   } catch (e) {
     if (seq !== renderSeq || !store) return;
-    $app.replaceChildren(h('main', {}, h('p', { class: 'empty' }, e.message), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/' }, 'All customers'), h('button', { class: 'btn', onclick: render }, 'Try again'))));
+    $app.replaceChildren(h('main', {}, h('p', { class: 'empty' }, t(e.message)), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/' }, t('All customers')), h('button', { class: 'btn', onclick: render }, t('Try again')))));
   }
 }
 async function start() { store = await api('GET', 'me').catch(() => null); await render(); }
@@ -472,4 +483,5 @@ addEventListener('hashchange', () => { closeSheet(); scrollTo(0, 0); render(); }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && store && !$sheet.open && !/INPUT|SELECT/.test(document.activeElement?.tagName) && location.hash !== '#/settings') render();
 });
+applyLang();
 start();

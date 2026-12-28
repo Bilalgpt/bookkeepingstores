@@ -1,0 +1,3 @@
+{ "name": "Khata", "short_name": "Khata", "start_url": "/", "display": "standalone",
+  "background_color": "#f7f8f5", "theme_color": "#8e1f2b",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }] }

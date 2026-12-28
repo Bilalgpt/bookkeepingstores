@@ -1,0 +1,257 @@
+const $app = document.getElementById('app'), $sheet = document.getElementById('sheet'), $toast = document.getElementById('toast');
+let store = null, renderSeq = 0;
+
+// Builds DOM nodes. Text is always inserted as text, never as HTML.
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter((x) => x != null && x !== false));
+  return el;
+}
+async function api(method, path, body) {
+  let res;
+  try {
+    res = await fetch('/api/' + path, { method, headers: method === 'GET' ? {} : { 'content-type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+  } catch { throw new Error('No connection. Nothing was saved.'); }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && store) { store = null; closeSheet(); render(); }
+  if (!res.ok) throw new Error(data.error || 'Something went wrong');
+  return data;
+}
+let toastTimer;
+function toast(msg) { $toast.textContent = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $toast.textContent = ''; }, 3500); }
+const money = (v) => `${store.currency} ${(Math.abs(v) / 100).toLocaleString('en-US', { minimumFractionDigits: v % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const day = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const toMinor = (s) => Math.round(Number(String(s).replace(/,/g, '')) * 100);
+const monthEnd = (today) => { const [y, m] = today.split('-').map(Number); return `${y}-${String(m).padStart(2, '0')}-${new Date(y, m, 0).getDate()}`; };
+const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+
+function closeSheet() { if ($sheet.open) $sheet.close(); }
+function openSheet(...kids) { $sheet.replaceChildren(...kids); if (!$sheet.open) $sheet.showModal(); }
+$sheet.addEventListener('click', (e) => { if (e.target === $sheet) closeSheet(); });
+
+const field = (label, name, props = {}) => h('label', {}, label, h('input', { name, ...props }));
+function form(submitLabel, kids, onsubmit, { cancel = true, cls = 'main' } = {}) {
+  const err = h('p', { class: 'error', role: 'alert' }), btn = h('button', { class: 'btn ' + cls }, submitLabel);
+  return h('form', { onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = ''; btn.disabled = true;
+    try { await onsubmit(Object.fromEntries(new FormData(e.target))); } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
+  } }, kids, err, h('div', { class: 'actions' }, cancel && h('button', { class: 'btn', type: 'button', onclick: closeSheet }, 'Cancel'), btn));
+}
+function confirmSheet(title, text, label, action) {
+  openSheet(h('h2', {}, title), form(label, h('p', {}, text), async () => { await action(); closeSheet(); }));
+}
+
+// --- WhatsApp messages. "Khata#" tells the server the entry is already saved, so it is not counted twice.
+function waLink(c, text) { return `https://wa.me/${c.phone}?text=${encodeURIComponent(text + '\n\nKhata#' + c.id)}`; }
+function standing(balance) {
+  const ur = store.lang === 'ur';
+  if (balance > 0) return ur ? `Kul baqi: ${money(balance)}` : `Balance left: ${money(balance)}`;
+  if (balance < 0) return ur ? `Aap ka advance: ${money(balance)}` : `Your advance: ${money(balance)}`;
+  return ur ? 'Aap ka hisaab clear hai. Shukriya!' : 'Your account is clear. Thank you!';
+}
+function entryText(c, kind, amount, note) {
+  const extra = note ? ` (${note})` : '';
+  const line = store.lang === 'ur'
+    ? kind === 'credit' ? `aap ke khate mein ${money(amount)} udhaar likha gaya hai${extra}.` : `aap se ${money(amount)} wasool ho gaye hain${extra}.`
+    : kind === 'credit' ? `${money(amount)} was added to your credit${extra}.` : `we received your payment of ${money(amount)}${extra}.`;
+  return `${store.name}\n${c.name}, ${line}\n${standing(c.balance)}`;
+}
+function reminderText(c) {
+  const due = c.due_date ? (store.lang === 'ur' ? `\nTareekh: ${day(c.due_date)}` : `\nDue: ${day(c.due_date)}`) : '';
+  return store.lang === 'ur'
+    ? `Assalam o Alaikum ${c.name},\n${store.name} par aap ka baqi hisaab ${money(c.balance)} hai.${due}\nMeharbani farma kar adaigi kar dein. Shukriya.`
+    : `Hello ${c.name},\nYour balance at ${store.name} is ${money(c.balance)}.${due}\nPlease pay when you can. Thank you.`;
+}
+
+// --- Screens
+function authScreen(mode = 'login') {
+  const signup = mode === 'signup';
+  $app.replaceChildren(
+    h('header', {}, h('div', { class: 'bar' }, h('h1', {}, 'Khata')), h('p', {}, 'Who owes you, who paid, and what is left.')),
+    h('main', {}, h('h2', {}, signup ? 'Create your shop' : 'Log in'),
+      form(signup ? 'Create shop' : 'Log in', [
+        signup && field('Shop name', 'name', { required: true, maxlength: 100 }),
+        field('Your mobile number', 'phone', { type: 'tel', required: true, autocomplete: 'username', placeholder: '0300 1234567' }),
+        field('Password', 'password', { type: 'password', required: true, minlength: signup ? 8 : null, autocomplete: signup ? 'new-password' : 'current-password' }),
+      ], async (d) => { await api('POST', mode, d); await start(); }, { cancel: false }),
+      h('button', { class: 'btn wide', onclick: () => authScreen(signup ? 'login' : 'signup') }, signup ? 'I already have a shop' : 'Create a new shop')));
+}
+
+const view = { q: '', filter: 'all' };
+async function homeScreen(seq) {
+  const { customers, review, today } = await api('GET', 'customers');
+  if (seq !== renderSeq) return;
+  store.today = today;
+  const owed = customers.reduce((s, c) => s + Math.max(0, c.balance), 0), debtors = customers.filter((c) => c.balance > 0).length;
+  const overdue = (c) => c.balance > 0 && c.due_date && c.due_date < today;
+  const list = h('div');
+  const draw = () => {
+    const q = view.q.toLowerCase().trim(), digits = q.replace(/\D/g, '').replace(/^0/, '');
+    const shown = customers.filter((c) => (!q || c.name.toLowerCase().includes(q) || (digits && c.phone?.includes(digits)))
+      && (view.filter === 'all' || (view.filter === 'owes' ? c.balance > 0 : overdue(c))));
+    if (view.filter !== 'all') shown.sort((a, b) => b.balance - a.balance);
+    list.replaceChildren(shown.length ? h('ul', { class: 'rows' }, shown.map((c) => h('li', {}, h('a', { class: 'row', href: '#/c/' + c.id },
+      h('span', {}, h('strong', {}, c.name), h('span', { class: overdue(c) ? 'soft owed' : 'soft' },
+        overdue(c) ? `Overdue since ${day(c.due_date)}` : c.balance > 0 && c.due_date ? `Due ${day(c.due_date)}` : c.last_date ? `Last entry ${day(c.last_date)}` : 'No entries yet')),
+      amountCell(c.balance)))))
+      : h('p', { class: 'empty' }, customers.length ? 'No customers match.' : 'Add your first customer to start their khata.'));
+  };
+  draw();
+  $app.replaceChildren(
+    h('header', {}, h('div', { class: 'bar' }, h('h1', {}, store.name), h('a', { href: '#/settings' }, 'Settings')),
+      h('div', { class: 'big num' }, money(owed)), h('p', {}, debtors ? `to collect from ${debtors} customer${debtors > 1 ? 's' : ''}` : 'Nothing to collect')),
+    h('main', {},
+      review > 0 && h('a', { class: 'notice', href: '#/inbox' }, `${review} WhatsApp message${review > 1 ? 's need' : ' needs'} your check`),
+      h('div', { class: 'tools' },
+        h('input', { type: 'search', placeholder: 'Search name or number', 'aria-label': 'Search customers', value: view.q, oninput: (e) => { view.q = e.target.value; draw(); } }),
+        (() => { const s = h('select', { 'aria-label': 'Show', onchange: (e) => { view.filter = e.target.value; draw(); } },
+          h('option', { value: 'all' }, 'All'), h('option', { value: 'owes' }, 'Owes money'), h('option', { value: 'overdue' }, 'Overdue')); s.value = view.filter; return s; })()),
+      list),
+    h('div', { class: 'dock' }, h('div', {}, h('button', { class: 'btn main', onclick: () => customerSheet() }, 'Add customer'))));
+}
+function amountCell(b) {
+  return h('span', {}, h('strong', { class: 'num ' + (b > 0 ? 'owed' : b < 0 ? 'paid' : '') }, money(b)), h('span', { class: 'soft' }, b > 0 ? 'left to pay' : b < 0 ? 'advance' : 'clear'));
+}
+
+function customerSheet(c) {
+  const name = field('Name', 'name', { required: true, maxlength: 100, value: c?.name });
+  const phone = field('WhatsApp number', 'phone', { type: 'tel', placeholder: '0300 1234567', value: c?.phone ? '+' + c.phone : '' });
+  const pick = !c && navigator.contacts?.select && h('button', { type: 'button', class: 'btn wide', onclick: async () => {
+    const [p] = await navigator.contacts.select(['name', 'tel']).catch(() => []);
+    if (p) { name.querySelector('input').value = p.name?.[0] ?? ''; phone.querySelector('input').value = p.tel?.[0] ?? ''; }
+  } }, 'Choose from phone contacts');
+  openSheet(h('h2', {}, c ? 'Edit customer' : 'Add customer'), form('Save', [pick, name, phone,
+    field('Note', 'note', { maxlength: 300, placeholder: 'Address, house number…', value: c?.note }),
+    c && field('Promised to pay by', 'due_date', { type: 'date', value: c.due_date })],
+  async (d) => {
+    const r = c ? await api('PUT', 'customers/' + c.id, d) : await api('POST', 'customers', d);
+    closeSheet(); go('#/c/' + (c?.id ?? r.id));
+  }));
+}
+
+function entrySheet(c, kind) {
+  const credit = kind === 'credit';
+  const due = field('Will pay by', 'due_date', { type: 'date', value: c.due_date });
+  openSheet(h('h2', {}, credit ? `${c.name} took on credit` : `${c.name} paid`), form(credit ? 'Save credit' : 'Save payment', [
+    field(`Amount (${store.currency})`, 'amount', { class: 'amount num', inputmode: 'decimal', required: true, autocomplete: 'off', autofocus: true }),
+    field(credit ? 'What did they take?' : 'Note', 'note', { maxlength: 300, placeholder: credit ? 'Sugar, flour…' : 'Cash, JazzCash…' }),
+    field('Date', 'date', { type: 'date', required: true, value: store.today }),
+    credit && due,
+    credit && h('button', { type: 'button', class: 'btn wide', onclick: () => { due.querySelector('input').value = monthEnd(store.today); } }, 'End of this month'),
+  ], async (d) => {
+    const amount = toMinor(d.amount);
+    if (!(amount > 0)) throw new Error('Enter an amount above zero');
+    const { customer } = await api('POST', `customers/${c.id}/entries`, { ...d, kind, amount });
+    render();
+    if (!customer.phone) { closeSheet(); return toast('Saved'); }
+    openSheet(h('h2', {}, 'Saved'), h('p', {}, `${customer.name}: ${standing(customer.balance)}`), h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: closeSheet }, 'Done'),
+      h('a', { class: 'btn payment', target: '_blank', rel: 'noopener', href: waLink(customer, entryText(customer, kind, amount, d.note.trim())), onclick: () => setTimeout(closeSheet) }, 'Send on WhatsApp')));
+  }, { cls: kind }));
+}
+
+async function customerScreen(seq, id) {
+  const { customer: c, entries, today } = await api('GET', 'customers/' + id);
+  if (seq !== renderSeq) return;
+  store.today = today;
+  let run = 0, took = 0, paid = 0;
+  for (const e of entries) { if (e.kind === 'credit') { run += e.amount; took += e.amount; } else { run -= e.amount; paid += e.amount; } e.after = run; }
+  $app.replaceChildren(
+    h('header', {}, h('div', { class: 'bar' }, h('a', { href: '#/' }, 'Back'), h('h1', {}, c.name), h('button', { onclick: () => customerSheet(c) }, 'Edit')),
+      h('div', { class: 'big num' }, money(c.balance)),
+      h('p', {}, c.balance > 0 ? 'left to pay' + (c.due_date ? `, due ${day(c.due_date)}` : '') : c.balance < 0 ? 'paid in advance' : 'Account is clear'),
+      h('p', { class: 'num' }, `Took ${money(took)}, paid ${money(paid)}`)),
+    h('main', {},
+      h('div', { class: 'actions' },
+        c.phone && c.balance > 0 && h('a', { class: 'btn', target: '_blank', rel: 'noopener', href: waLink(c, reminderText(c)) }, 'Send reminder'),
+        c.phone && h('a', { class: 'btn', href: 'tel:+' + c.phone }, 'Call'),
+        !c.phone && h('button', { class: 'btn', onclick: () => customerSheet(c) }, 'Add WhatsApp number')),
+      c.note && h('p', { class: 'soft' }, c.note),
+      entries.length ? h('ul', { class: 'rows' }, entries.toReversed().map((e) => h('li', {}, h('button', { class: 'row', onclick: () => entryDetail(e) },
+        h('span', {}, h('strong', {}, e.note || (e.kind === 'credit' ? 'Credit' : 'Payment')), h('span', { class: 'soft' }, day(e.date) + (e.whatsapp ? ', from WhatsApp' : ''))),
+        h('span', {}, h('strong', { class: 'num ' + (e.kind === 'credit' ? 'owed' : 'paid') }, `${e.kind === 'credit' ? 'Took' : 'Paid'} ${money(e.amount)}`),
+          h('span', { class: 'soft num' }, e.after < 0 ? `Advance ${money(e.after)}` : `Left ${money(e.after)}`))))))
+        : h('p', { class: 'empty' }, 'No entries yet. Record what they took or paid below.'),
+      c.balance === 0 && h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => confirmSheet('Remove customer?', `${c.name} will no longer appear in your list.`, 'Remove', async () => { await api('DELETE', 'customers/' + c.id); go('#/'); }) }, 'Remove customer'))),
+    h('div', { class: 'dock' }, h('div', {},
+      h('button', { class: 'btn credit', onclick: () => entrySheet(c, 'credit') }, 'Took on credit'),
+      h('button', { class: 'btn payment', onclick: () => entrySheet(c, 'payment') }, 'Paid'))));
+}
+function entryDetail(e) {
+  openSheet(h('h2', {}, `${e.kind === 'credit' ? 'Credit' : 'Payment'} of ${money(e.amount)}`), h('p', {}, day(e.date)), e.note ? h('p', {}, e.note) : '',
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: closeSheet }, 'Close'),
+      h('button', { class: 'btn', onclick: () => confirmSheet('Delete this entry?', 'The balance will change. This cannot be undone.', 'Delete entry', async () => { await api('DELETE', 'entries/' + e.id); render(); }) }, 'Delete')));
+}
+
+async function inboxScreen(seq) {
+  const items = await api('GET', 'inbox');
+  if (seq !== renderSeq) return;
+  const act = async (m, body) => { try { await api('POST', 'inbox/' + m.id, body); toast(body.action === 'ignore' ? 'Ignored' : 'Saved'); render(); } catch (e) { toast(e.message); } };
+  $app.replaceChildren(
+    h('header', {}, h('div', { class: 'bar' }, h('a', { href: '#/' }, 'Back'), h('h1', {}, 'Check these messages')), h('p', {}, 'They mention money, but it was not clear what to record.')),
+    h('main', {}, items.length ? items.map((m) => {
+      const input = h('input', { class: 'num', inputmode: 'decimal', autocomplete: 'off' });
+      const save = (kind) => { const amount = toMinor(input.value); if (!(amount > 0)) { input.focus(); return toast('Enter the amount first'); } act(m, { kind, amount }); };
+      return h('div', { class: 'card' }, h('strong', {}, m.customer_name || (m.peer ? '+' + m.peer : 'Unknown number')), h('p', { class: 'soft' }, day(m.date)), h('blockquote', { dir: 'auto' }, m.body),
+        h('label', {}, `Amount (${store.currency})`, input),
+        h('div', { class: 'actions' }, h('button', { class: 'btn credit', onclick: () => save('credit') }, 'Took on credit'), h('button', { class: 'btn payment', onclick: () => save('payment') }, 'Paid'),
+          h('button', { class: 'btn', onclick: () => act(m, { action: 'ignore' }) }, 'Ignore')));
+    }) : h('p', { class: 'empty' }, 'Nothing to check.')));
+}
+
+async function settingsScreen(seq) {
+  const me = await api('GET', 'me');
+  if (seq !== renderSeq) return;
+  store = me;
+  const lang = h('select', { name: 'lang' }, h('option', { value: 'ur' }, 'Roman Urdu'), h('option', { value: 'en' }, 'English')); lang.value = store.lang;
+  const linkBox = h('div');
+  $app.replaceChildren(
+    h('header', {}, h('div', { class: 'bar' }, h('a', { href: '#/' }, 'Back'), h('h1', {}, 'Settings'))),
+    h('main', {},
+      h('section', { class: 'card' }, h('h2', {}, 'Shop'), form('Save', [field('Shop name', 'name', { required: true, value: store.name }),
+        field('Currency', 'currency', { required: true, maxlength: 6, value: store.currency }), field('Country code', 'country_code', { required: true, inputmode: 'tel', value: '+' + store.country_code }),
+        h('label', {}, 'Language of messages to customers', lang)], async (d) => { await api('PUT', 'settings', d); toast('Saved'); render(); }, { cancel: false })),
+      h('section', { class: 'card' }, h('h2', {}, 'Record by WhatsApp'),
+        store.auto_linked && h('p', {}, 'Your WhatsApp Business number is connected. Messages you send to customers are recorded automatically.'),
+        store.bot_number ? [h('p', {}, store.bot_linked ? `Linked to +${store.bot_linked}. Send entries to +${store.bot_number}, for example:` : 'Link your WhatsApp, then record entries by message, for example:'),
+          h('p', {}, h('strong', {}, 'Ali 500 udhaar')), h('p', {}, h('strong', {}, 'Ali 300 wasool')),
+          h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: async () => {
+            try {
+              const { code } = await api('POST', 'link-code');
+              linkBox.replaceChildren(h('p', {}, 'Send this from your WhatsApp within 15 minutes:'), h('p', { class: 'code' }, `LINK ${code}`),
+                h('a', { class: 'btn payment wide', target: '_blank', rel: 'noopener', href: `https://wa.me/${store.bot_number}?text=LINK%20${code}` }, 'Open WhatsApp'));
+            } catch (e) { toast(e.message); }
+          } }, store.bot_linked ? 'Link another number' : 'Link my WhatsApp')), linkBox]
+          : !store.auto_linked && h('p', { class: 'soft' }, 'Not set up on this server yet. You can still send every entry and reminder to customers on WhatsApp from their page.')),
+      h('section', { class: 'card' }, h('h2', {}, 'Your records'), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/export.csv' }, 'Download as spreadsheet'),
+        h('button', { class: 'btn', onclick: async () => { await api('POST', 'logout'); store = null; location.hash = ''; render(); } }, 'Log out')))));
+}
+
+async function render() {
+  const seq = ++renderSeq;
+  if (!store) return authScreen();
+  const customer = location.hash.match(/^#\/c\/(\d+)$/);
+  try {
+    if (customer) await customerScreen(seq, customer[1]);
+    else if (location.hash === '#/inbox') await inboxScreen(seq);
+    else if (location.hash === '#/settings') await settingsScreen(seq);
+    else await homeScreen(seq);
+  } catch (e) {
+    if (seq !== renderSeq || !store) return;
+    $app.replaceChildren(h('main', {}, h('p', { class: 'empty' }, e.message), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '#/' }, 'All customers'), h('button', { class: 'btn', onclick: render }, 'Try again'))));
+  }
+}
+async function start() { store = await api('GET', 'me').catch(() => null); await render(); }
+addEventListener('hashchange', () => { closeSheet(); scrollTo(0, 0); render(); });
+// Show WhatsApp entries when the owner comes back to the app, unless they are typing.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && store && !$sheet.open && !/INPUT|SELECT/.test(document.activeElement?.tagName) && location.hash !== '#/settings') render();
+});
+start();

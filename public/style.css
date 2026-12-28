@@ -1,0 +1,63 @@
+:root {
+  --cover: #8e1f2b; --cover-dark: #6d1420; --paper: #f7f8f5; --card: #fff; --ink: #20242b; --soft: #626872;
+  --line: #dde1dc; --owed: #a8232f; --paid: #17693f; --tint: #eef1ec;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body { font: 16px/1.45 system-ui, "Segoe UI", Roboto, "Noto Sans", "Noto Nastaliq Urdu", sans-serif; color: var(--ink); background: var(--paper); }
+#app { max-width: 640px; margin: 0 auto; min-height: 100dvh; padding-bottom: 96px; }
+a { color: inherit; }
+h1 { font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
+h2 { font-size: 1.05rem; margin-bottom: 12px; }
+.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.soft { color: var(--soft); font-size: .875rem; }
+.owed { color: var(--owed); } .paid { color: var(--paid); }
+
+/* The header is the red cloth cover of a bahi khata */
+header { background: var(--cover); color: #fff; padding: 14px 16px 20px; border-left: 10px solid var(--cover-dark); }
+header .bar { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+header .bar h1 { flex: 1; min-width: 0; }
+header .bar a, header .bar button { color: #fff; background: none; border: 0; min-height: 44px; padding: 0 10px; font: inherit; text-decoration: none; display: inline-flex; align-items: center; cursor: pointer; border-radius: 8px; }
+header .bar a:hover, header .bar button:hover { background: var(--cover-dark); }
+header .big { font-size: 2.25rem; font-weight: 700; line-height: 1.15; margin-top: 8px; }
+header p { opacity: .9; }
+
+main { padding: 16px; }
+.notice { display: block; background: #fff4d6; border: 1px solid #e5cb84; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+.tools { display: flex; gap: 8px; margin-bottom: 12px; }
+.tools input { flex: 1; min-width: 0; } .tools select { width: auto; }
+ul { list-style: none; padding: 0; }
+.rows { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.rows > li + li { border-top: 1px solid var(--line); }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; min-height: 64px; text-decoration: none; width: 100%; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.row:hover { background: var(--tint); }
+.row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.row > :last-child { text-align: right; flex: none; }
+.row strong { display: block; }
+.empty { text-align: center; padding: 48px 16px; color: var(--soft); }
+
+label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 14px; }
+input, select, textarea { display: block; width: 100%; min-height: 46px; margin-top: 5px; padding: 9px 12px; font-family: inherit; font-size: 16px; line-height: 1.4; color: var(--ink); background: #fff; border: 1px solid #a9b0ab; border-radius: 8px; }
+.tools input, .tools select { margin: 0; }
+input.amount { font-size: 1.75rem; font-weight: 700; }
+:focus-visible { outline: 3px solid #2f6fd0; outline-offset: 2px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 18px; border-radius: 10px; border: 1px solid #a9b0ab; background: #fff; color: var(--ink); font: 600 1rem system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+.btn:hover { background: var(--tint); } .btn:disabled { opacity: .55; }
+.btn.main { background: var(--cover); border-color: var(--cover); color: #fff; } .btn.main:hover { background: var(--cover-dark); }
+.btn.credit { background: var(--owed); border-color: var(--owed); color: #fff; }
+.btn.payment { background: var(--paid); border-color: var(--paid); color: #fff; }
+.btn.credit:hover, .btn.payment:hover { filter: brightness(.88); }
+.btn.wide { width: 100%; } .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; } .actions .btn { flex: 1 1 130px; }
+.dock { position: fixed; inset: auto 0 0; background: var(--paper); border-top: 1px solid var(--line); padding: 10px 16px max(10px, env(safe-area-inset-bottom)); }
+.dock > div { max-width: 608px; margin: 0 auto; display: flex; gap: 10px; } .dock .btn { flex: 1; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+.card blockquote { margin: 6px 0 12px; padding: 10px 12px; background: var(--tint); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code { font-size: 1.5rem; font-weight: 700; margin: 8px 0; }
+.error { color: var(--owed); font-weight: 600; margin-bottom: 10px; } .error:empty { display: none; }
+
+dialog { border: 0; border-radius: 16px 16px 0 0; padding: 20px; width: min(100%, 520px); max-width: none; margin: auto auto 0; color: var(--ink); max-height: 92dvh; overflow: auto; }
+dialog::backdrop { background: rgb(20 22 26 / .5); }
+@media (min-width: 640px) { dialog { margin: auto; border-radius: 16px; } }
+#toast { position: fixed; left: 50%; bottom: 100px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: 8px; max-width: 90vw; }
+#toast:empty { display: none; }
+@media print { .dock, .actions, header .bar a, header .bar button { display: none !important; } header { background: none; color: #000; border: 0; } }

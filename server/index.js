@@ -5,7 +5,8 @@ const env = process.env;
 const config = {
   timezone: env.TIMEZONE || 'Asia/Karachi',
   verifyToken: env.WA_VERIFY_TOKEN, appSecret: env.WA_APP_SECRET, accessToken: env.WA_ACCESS_TOKEN,
-  botPhoneNumberId: env.WA_BOT_PHONE_NUMBER_ID, botNumber: env.WA_BOT_NUMBER, apiVersion: env.WA_API_VERSION || 'v24.0',
+  botPhoneNumberId: env.WA_BOT_PHONE_NUMBER_ID, botNumber: env.WA_BOT_NUMBER, apiVersion: env.WA_API_VERSION || 'v27.0',
+  appId: env.WA_APP_ID, configId: env.WA_CONFIG_ID,
 };
 const port = Number(env.PORT) || 3000, host = env.HOST || '127.0.0.1';
 createApp({ db: openDb(env.DB_PATH || 'data/khata.db'), config }).listen(port, host, () => {

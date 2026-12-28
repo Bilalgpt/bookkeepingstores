@@ -5,8 +5,15 @@ import { openDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
 
 const db = openDb(':memory:'), sent = [];
-const config = { timezone: 'Asia/Karachi', verifyToken: 'v', appSecret: 's', botPhoneNumberId: 'BOT', botNumber: '923000000000' };
-const server = createApp({ db, config, send: async (to, body) => { sent.push({ to, body }); } });
+const config = { timezone: 'Asia/Karachi', verifyToken: 'v', appSecret: 's', botPhoneNumberId: 'BOT', botNumber: '923000000000', appId: 'APP', configId: 'CFG', apiVersion: 'v27.0' };
+const calls = [];
+let numbers = [{ id: 'STORE_B', display_phone_number: '+92 300 2222222', is_on_biz_app: true }];
+const graph = async (method, path, opts) => {
+  calls.push({ method, path, ...opts });
+  if (path === 'oauth/access_token') { if (opts.query.code !== 'good') throw new Error('bad code'); return { access_token: 'TOKEN' }; }
+  return path.endsWith('/phone_numbers') ? { data: numbers } : { success: true };
+};
+const server = createApp({ db, config, graph, send: async (to, body) => { sent.push({ to, body }); } });
 let base, a, b;
 
 function client() {
@@ -113,4 +120,50 @@ test('bot: link, record, ambiguity, new customer, undo', async () => {
   assert.match(await bot('undo'), /Umar Raza/);
   assert.equal(await balance('Umar Raza'), 0);
   assert.match(await bot('ali balance'), /Baqi: Rs 500/);
+});
+
+test('store connects its own WhatsApp Business number', async () => {
+  assert.equal((await b('POST', '/api/whatsapp', { code: 'bad', waba_id: '5550001' })).status, 400);
+  assert.equal((await b('POST', '/api/whatsapp', { code: 'good', waba_id: '../me' })).status, 400);
+  const saved = numbers;
+  numbers = [{ ...saved[0], is_on_biz_app: false }];
+  assert.match((await b('POST', '/api/whatsapp', { code: 'good', waba_id: '5550001' })).data.error, /not in use/);
+  numbers = [{ ...saved[0], id: 'STORE_A' }];
+  assert.match((await b('POST', '/api/whatsapp', { code: 'good', waba_id: '5550001' })).data.error, /another shop/);
+  numbers = saved; calls.length = 0;
+  assert.deepEqual((await b('POST', '/api/whatsapp', { code: 'good', waba_id: '5550001' })).data, { number: '+92 300 2222222', contacts: true });
+  assert.deepEqual(calls.map((c) => c.method + ' ' + c.path), ['GET oauth/access_token', 'GET 5550001/phone_numbers', 'POST 5550001/subscribed_apps', 'POST STORE_B/smb_app_data']);
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM stores').all()).includes('TOKEN'));
+});
+
+test('contact names, and customers whose phone number is hidden', async () => {
+  const list = async () => (await b('GET', '/api/customers')).data.customers.map((c) => [c.name, c.phone, c.balance]);
+  const contact = (contact, action = 'add') => hook(wrap('smb_app_state_sync', { metadata: { phone_number_id: 'STORE_B' }, state_sync: [{ type: 'contact', action, contact }] }));
+  const say = (id, body, who) => hook(wrap('smb_message_echoes', { metadata: { phone_number_id: 'STORE_B' }, contacts: [{ user_id: who.to_user_id, profile: { username: who.username } }],
+    message_echoes: [{ id, to: who.to, to_user_id: who.to_user_id, timestamp: '1798459200', type: 'text', text: { body } }] }));
+  await contact({ full_name: 'Pablo Morales', phone_number: '923005550001' });
+  assert.deepEqual(await list(), []); // contacts alone never become customers
+  await say('h1', '500 udhaar', { to: '923005550001', to_user_id: 'PK.1' });
+  await say('h2', '200 wasool', { to_user_id: 'PK.1' });
+  assert.deepEqual(await list(), [['Pablo Morales', '923005550001', 30000]]);
+  await say('h3', '100 udhaar', { to_user_id: 'PK.2', username: 'zara' });
+  assert.deepEqual((await list())[0], ['@zara', null, 10000]);
+  await contact({ full_name: 'Zara Khan', user_id: 'PK.2' });
+  await contact({ full_name: 'Someone Else', phone_number: '923005550001' });
+  assert.deepEqual((await list()).map((c) => c[0]), ['Pablo Morales', 'Zara Khan']);
+  await say('h4', 'total 900, 100 paid', { to_user_id: 'PK.3' });
+  const [item] = (await b('GET', '/api/inbox')).data;
+  assert.equal((await b('POST', '/api/inbox/' + item.id, { kind: 'payment', amount: 10000 })).status, 200);
+  assert.equal((await list()).length, 3);
+});
+
+test('disconnection is shown to the owner', async () => {
+  const update = (event, id, time, extra) => hook({ entry: [{ id, time, changes: [{ field: 'account_update', value: { event, ...extra } }] }] });
+  const status = async () => { const { data } = await b('GET', '/api/me'); return [data.auto_linked, data.auto_status]; };
+  const now = Math.floor(Date.now() / 1000) + 5;
+  await update('ACCOUNT_OFFBOARDED', '5550001', now); assert.deepEqual(await status(), [true, 'paused']);
+  await update('ACCOUNT_RECONNECTED', '5550001', now); assert.deepEqual(await status(), [true, 'connected']);
+  await update('PARTNER_REMOVED', 'PARTNER', 1000, { waba_info: { waba_id: '5550001' } }); assert.deepEqual(await status(), [true, 'connected']);
+  await update('PARTNER_REMOVED', 'PARTNER', now, { waba_info: { waba_id: '5550001' } }); assert.deepEqual(await status(), [false, 'disconnected']);
+  assert.equal((await b('GET', '/api/customers')).data.customers.length, 3);
 });

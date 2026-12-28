@@ -48,6 +48,23 @@ export function addCustomer(db, storeId, { name, phone = null, note = '' }) {
     .run(storeId, name, phone, note).lastInsertRowid);
 }
 
+// WhatsApp identifies people by phone number, by user id, or both.
+export function findByWhatsApp(db, storeId, phone, userId) {
+  const by = (col, v) => v && db.prepare(`SELECT id, name, phone, wa_user_id FROM customers WHERE store_id = ? AND ${col} = ? AND archived = 0`).get(storeId, v);
+  const byId = by('wa_user_id', userId), c = by('phone', phone) || byId;
+  if (!c) return null;
+  if (userId && !byId && !c.wa_user_id) db.prepare('UPDATE customers SET wa_user_id = ? WHERE id = ?').run(userId, c.id);
+  if (phone && !c.phone) db.prepare('UPDATE customers SET phone = ? WHERE id = ?').run(phone, c.id);
+  return c;
+}
+
+export function addFromWhatsApp(db, storeId, phone, userId, username) {
+  const contact = db.prepare('SELECT name FROM wa_contacts WHERE store_id = ? AND key IN (?, ?)').get(storeId, phone ?? '', userId ?? '');
+  const id = addCustomer(db, storeId, { name: contact?.name ?? (phone ? '+' + phone : username ? '@' + username : 'WhatsApp customer'), phone });
+  if (userId) db.prepare('UPDATE customers SET wa_user_id = ? WHERE id = ?').run(userId, id);
+  return id;
+}
+
 export function formatMoney(minor, currency) {
   return `${currency} ${(Math.abs(minor) / 100).toLocaleString('en-US', { minimumFractionDigits: minor % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
 }

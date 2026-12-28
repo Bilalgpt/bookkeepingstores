@@ -14,5 +14,5 @@ if (cmd === 'set-password') {
   if (value.length < 8) { console.error('Use at least 8 characters.'); process.exit(1); }
   db.prepare('UPDATE stores SET password = ? WHERE id = ?').run(await hashPassword(value), store.id);
   db.prepare('DELETE FROM sessions WHERE store_id = ?').run(store.id);
-} else db.prepare('UPDATE stores SET wa_phone_number_id = ? WHERE id = ?').run(value, store.id);
+} else db.prepare('UPDATE stores SET wa_phone_number_id = ?, wa_status = ? WHERE id = ?').run(value, 'connected', store.id);
 console.log(`Done: ${store.name}`);

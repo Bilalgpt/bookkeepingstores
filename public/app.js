@@ -70,6 +70,59 @@ function reminderText(c) {
     : `Hello ${c.name},\nYour balance at ${store.name} is ${money(c.balance)}.${due}\nPlease pay when you can. Thank you.`;
 }
 
+// --- Connecting the store's own WhatsApp Business number through Meta's sign-up window
+let sdk;
+function loadSdk() {
+  return sdk ??= new Promise((resolve, reject) => {
+    const s = h('script', { src: 'https://connect.facebook.net/en_US/sdk.js', crossorigin: 'anonymous' });
+    s.onload = () => { FB.init({ appId: store.signup.app_id, version: store.signup.version, xfbml: false }); resolve(); };
+    s.onerror = () => { sdk = null; s.remove(); reject(new Error('Could not load Meta sign-up. Check your connection or ad blocker.')); };
+    document.head.append(s);
+  });
+}
+function metaSignup() {
+  return new Promise((resolve, reject) => {
+    let code, waba;
+    const finish = (fn, v) => { removeEventListener('message', listen); fn(v); };
+    const check = () => { if (code && waba) finish(resolve, { code, waba_id: waba }); };
+    const listen = (e) => {
+      if (!/^https:\/\/([\w-]+\.)*facebook\.com$/.test(e.origin)) return;
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m?.type !== 'WA_EMBEDDED_SIGNUP') return;
+      if (m.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') { waba = String(m.data?.waba_id ?? ''); check(); }
+      else if (m.event?.startsWith('FINISH')) finish(reject, new Error('That connected a new number. Try again and choose the number you already use in the WhatsApp Business app.'));
+      else if (m.event === 'ERROR') finish(reject, new Error(m.data?.error_message || 'Meta reported an error.'));
+      else if (m.event === 'CANCEL') finish(reject, new Error('Not connected. You closed the Meta window before finishing.'));
+    };
+    addEventListener('message', listen);
+    FB.login((r) => {
+      code = r.authResponse?.code;
+      if (!code) return finish(reject, new Error('Not connected. Press Finish on the last Meta screen.'));
+      check();
+      setTimeout(() => finish(reject, new Error('Meta did not confirm the connection. Please try again.')), 10000);
+    }, { config_id: store.signup.config_id, response_type: 'code', override_default_response_type: true,
+      extras: { setup: {}, featureType: 'whatsapp_business_app_onboarding', sessionInfoVersion: '3' } });
+  });
+}
+function connectSheet() {
+  loadSdk().catch((e) => toast(e.message)); // ready before the tap, or the browser blocks the pop-up
+  openSheet(h('h2', {}, 'Connect WhatsApp Business'), form('Continue', [h('ul', { class: 'points' },
+    h('li', {}, 'You keep using the WhatsApp Business app as normal.'),
+    h('li', {}, 'Messages you send about credit or payments are recorded. Other chats are not saved.'),
+    h('li', {}, 'Your WhatsApp contact names are saved here, to name customers.'),
+    h('li', {}, 'WhatsApp turns off disappearing messages, view once, live location and new broadcast lists for this number.'),
+    h('li', {}, 'Open WhatsApp Business at least every 13 days, or WhatsApp disconnects it.'))],
+  async () => {
+    if (!window.FB) { await loadSdk(); throw new Error('Ready now. Press Continue again.'); }
+    const r = await api('POST', 'whatsapp', await metaSignup());
+    closeSheet(); toast(`Connected ${r.number}` + (r.contacts ? '' : '. Contact names could not be copied.')); render();
+  }));
+}
+const autoWarning = (status) => ({
+  disconnected: 'WhatsApp was disconnected. Your messages are not being recorded.',
+  paused: 'WhatsApp is paused because your phone changed. Your messages may not be recorded.',
+})[status];
+
 // --- Screens
 function authScreen(mode = 'login') {
   const signup = mode === 'signup';
@@ -86,7 +139,7 @@ function authScreen(mode = 'login') {
 
 const view = { q: '', filter: 'all' };
 async function homeScreen(seq) {
-  const { customers, review, today } = await api('GET', 'customers');
+  const { customers, review, today, auto_status } = await api('GET', 'customers');
   if (seq !== renderSeq) return;
   store.today = today;
   const owed = customers.reduce((s, c) => s + Math.max(0, c.balance), 0), debtors = customers.filter((c) => c.balance > 0).length;
@@ -108,6 +161,7 @@ async function homeScreen(seq) {
     h('header', {}, h('div', { class: 'bar' }, h('h1', {}, store.name), h('a', { href: '#/settings' }, 'Settings')),
       h('div', { class: 'big num' }, money(owed)), h('p', {}, debtors ? `to collect from ${debtors} customer${debtors > 1 ? 's' : ''}` : 'Nothing to collect')),
     h('main', {},
+      autoWarning(auto_status) && h('a', { class: 'notice', href: '#/settings' }, autoWarning(auto_status)),
       review > 0 && h('a', { class: 'notice', href: '#/inbox' }, `${review} WhatsApp message${review > 1 ? 's need' : ' needs'} your check`),
       h('div', { class: 'tools' },
         h('input', { type: 'search', placeholder: 'Search name or number', 'aria-label': 'Search customers', value: view.q, oninput: (e) => { view.q = e.target.value; draw(); } }),
@@ -199,7 +253,7 @@ async function inboxScreen(seq) {
     h('main', {}, items.length ? items.map((m) => {
       const input = h('input', { class: 'num', inputmode: 'decimal', autocomplete: 'off' });
       const save = (kind) => { const amount = toMinor(input.value); if (!(amount > 0)) { input.focus(); return toast('Enter the amount first'); } act(m, { kind, amount }); };
-      return h('div', { class: 'card' }, h('strong', {}, m.customer_name || (m.peer ? '+' + m.peer : 'Unknown number')), h('p', { class: 'soft' }, day(m.date)), h('blockquote', { dir: 'auto' }, m.body),
+      return h('div', { class: 'card' }, h('strong', {}, m.customer_name || (m.peer ? '+' + m.peer : 'Number not shared')), h('p', { class: 'soft' }, day(m.date)), h('blockquote', { dir: 'auto' }, m.body),
         h('label', {}, `Amount (${store.currency})`, input),
         h('div', { class: 'actions' }, h('button', { class: 'btn credit', onclick: () => save('credit') }, 'Took on credit'), h('button', { class: 'btn payment', onclick: () => save('payment') }, 'Paid'),
           h('button', { class: 'btn', onclick: () => act(m, { action: 'ignore' }) }, 'Ignore')));
@@ -219,7 +273,12 @@ async function settingsScreen(seq) {
         field('Currency', 'currency', { required: true, maxlength: 6, value: store.currency }), field('Country code', 'country_code', { required: true, inputmode: 'tel', value: '+' + store.country_code }),
         h('label', {}, 'Language of messages to customers', lang)], async (d) => { await api('PUT', 'settings', d); toast('Saved'); render(); }, { cancel: false })),
       h('section', { class: 'card' }, h('h2', {}, 'Record by WhatsApp'),
-        store.auto_linked && h('p', {}, 'Your WhatsApp Business number is connected. Messages you send to customers are recorded automatically.'),
+        autoWarning(store.auto_status) && h('p', { class: 'notice' }, autoWarning(store.auto_status)),
+        store.auto_linked && [h('p', {}, 'Your WhatsApp Business number is connected. Messages you send to customers are recorded automatically.'),
+          h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => confirmSheet('Stop recording from WhatsApp?',
+            'Your khata stays. To remove the connection fully, also open WhatsApp Business > Settings > Account > Business Platform and tap Disconnect.', 'Stop recording',
+            async () => { await api('DELETE', 'whatsapp'); render(); }) }, 'Stop recording'))],
+        store.signup && (!store.auto_linked || store.auto_status === 'paused') && h('div', { class: 'actions' }, h('button', { class: 'btn main', onclick: connectSheet }, 'Connect WhatsApp Business')),
         store.bot_number ? [h('p', {}, store.bot_linked ? `Linked to +${store.bot_linked}. Send entries to +${store.bot_number}, for example:` : 'Link your WhatsApp, then record entries by message, for example:'),
           h('p', {}, h('strong', {}, 'Ali 500 udhaar')), h('p', {}, h('strong', {}, 'Ali 300 wasool')),
           h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: async () => {
@@ -229,7 +288,7 @@ async function settingsScreen(seq) {
                 h('a', { class: 'btn payment wide', target: '_blank', rel: 'noopener', href: `https://wa.me/${store.bot_number}?text=LINK%20${code}` }, 'Open WhatsApp'));
             } catch (e) { toast(e.message); }
           } }, store.bot_linked ? 'Link another number' : 'Link my WhatsApp')), linkBox]
-          : !store.auto_linked && h('p', { class: 'soft' }, 'Not set up on this server yet. You can still send every entry and reminder to customers on WhatsApp from their page.')),
+          : !store.auto_linked && !store.signup && h('p', { class: 'soft' }, 'Not set up on this server yet. You can still send every entry and reminder to customers on WhatsApp from their page.')),
       h('section', { class: 'card' }, h('h2', {}, 'Your records'), h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/export.csv' }, 'Download as spreadsheet'),
         h('button', { class: 'btn', onclick: async () => { await api('POST', 'logout'); store = null; location.hash = ''; render(); } }, 'Log out')))));
 }

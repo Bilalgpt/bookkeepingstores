@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises';
 import { tx } from './db.js';
 import * as auth from './auth.js';
 import { makeWhatsApp, validSignature } from './whatsapp.js';
-import { addCustomer, addEntry, clearDueIfSettled, dateIn, getCustomer, listCustomers, MAX_AMOUNT, normalizePhone } from './ledger.js';
+import { connectStore, disconnectStore, makeGraph } from './connect.js';
+import { addCustomer, addEntry, addFromWhatsApp, clearDueIfSettled, dateIn, findByWhatsApp, getCustomer, listCustomers, MAX_AMOUNT, normalizePhone } from './ledger.js';
 
 const FILES = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
@@ -39,7 +40,11 @@ const csvCell = (v) => {
   return `"${s.replaceAll('"', '""')}"`;
 };
 
-export function createApp({ db, config, send }) {
+export function createApp({ db, config, send, graph = makeGraph(config) }) {
+  const signup = config.appId && config.configId && config.appSecret ? { app_id: config.appId, config_id: config.configId, version: config.apiVersion } : null;
+  // Meta's sign-up script is only allowed when that feature is switched on.
+  const csp = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" + (signup
+    ? "; script-src 'self' https://connect.facebook.net; frame-src https://www.facebook.com https://web.facebook.com; connect-src 'self' https://www.facebook.com https://web.facebook.com https://graph.facebook.com; img-src 'self' https://www.facebook.com" : '');
   const handleWebhook = makeWhatsApp(db, config, send);
   const attempts = new Map();
   const today = () => dateIn(config.timezone);
@@ -47,7 +52,7 @@ export function createApp({ db, config, send }) {
   const customerOr404 = (store, id) => getCustomer(db, store.id, Number(id)) ?? bad('Customer not found', 404);
   const publicStore = (s) => ({
     name: s.name, phone: s.phone, currency: s.currency, lang: s.lang, country_code: s.country_code,
-    bot_number: config.botNumber || null, bot_linked: s.wa_sender, auto_linked: Boolean(s.wa_phone_number_id), today: today(),
+    bot_number: config.botNumber || null, bot_linked: s.wa_sender, auto_linked: Boolean(s.wa_phone_number_id), auto_status: s.wa_status, signup, today: today(),
   });
 
   function throttle(key) {
@@ -84,7 +89,7 @@ export function createApp({ db, config, send }) {
   const routes = [
     ['GET', /^\/api\/me$/, ({ store }) => publicStore(store)],
     ['GET', /^\/api\/customers$/, ({ store }) => ({
-      customers: listCustomers(db, store.id), today: today(),
+      customers: listCustomers(db, store.id), today: today(), auto_status: store.wa_status,
       review: db.prepare("SELECT COUNT(*) n FROM wa_messages WHERE store_id = ? AND status = 'review'").get(store.id).n,
     })],
     ['POST', /^\/api\/customers$/, ({ store, body }) => {
@@ -99,8 +104,11 @@ export function createApp({ db, config, send }) {
     }],
     ['PUT', /^\/api\/customers\/(\d+)$/, ({ store, params, body }) => {
       const c = customerOr404(store, params[0]);
-      unique(() => db.prepare('UPDATE customers SET name = ?, phone = ?, note = ?, due_date = ? WHERE id = ?')
-        .run(str(body.name, 'Name'), phoneOf(body.phone, store), str(body.note, 'Note', 300, false), date(body.due_date, null), c.id),
+      const phone = phoneOf(body.phone, store);
+      // A different number is a different WhatsApp account, so forget the old user id.
+      unique(() => db.prepare(`UPDATE customers SET name = ?, phone = ?, note = ?, due_date = ?,
+          wa_user_id = CASE WHEN ? THEN NULL ELSE wa_user_id END WHERE id = ?`)
+        .run(str(body.name, 'Name'), phone, str(body.note, 'Note', 300, false), date(body.due_date, null), c.phone && c.phone !== phone ? 1 : 0, c.id),
       'Another customer already has that phone number');
       return {};
     }],
@@ -132,9 +140,9 @@ export function createApp({ db, config, send }) {
       }
       const e = { kind: kind(body.kind), amount: amount(body.amount) };
       let customer = m.customer_id && getCustomer(db, store.id, m.customer_id);
-      if (!customer && m.peer) customer = listCustomers(db, store.id).find((c) => c.phone === m.peer);
-      if (!customer && !m.peer) bad('WhatsApp did not share this number. Add the entry from the customer page.');
-      const id = customer?.id ?? addCustomer(db, store.id, { name: '+' + m.peer, phone: m.peer });
+      customer ||= findByWhatsApp(db, store.id, m.peer, m.peer_user_id);
+      if (!customer && !m.peer && !m.peer_user_id) bad('WhatsApp did not say who this was. Add the entry from the customer page.');
+      const id = customer?.id ?? addFromWhatsApp(db, store.id, m.peer, m.peer_user_id);
       addEntry(db, store.id, id, { ...e, note: m.body.slice(0, 200), date: m.date, waMessageId: m.id });
       db.prepare("UPDATE wa_messages SET status = 'recorded', customer_id = ? WHERE id = ?").run(id, m.id);
       return { customer_id: id };
@@ -146,6 +154,12 @@ export function createApp({ db, config, send }) {
         .run(str(body.name, 'Shop name'), str(body.currency, 'Currency', 6), cc, body.lang === 'en' ? 'en' : 'ur', store.id);
       return {};
     }],
+    ['POST', /^\/api\/whatsapp$/, ({ store, body }) => {
+      if (!signup) bad('Connecting WhatsApp is not set up on this server yet');
+      if (!/^\d{5,30}$/.test(body.waba_id ?? '')) bad('Meta did not say which account to connect. Please try again.');
+      return connectStore({ db, config, graph, store, code: str(body.code, 'Code', 2000), wabaId: body.waba_id });
+    }],
+    ['DELETE', /^\/api\/whatsapp$/, ({ store }) => { tx(db, () => disconnectStore(db, store.id)); return {}; }],
     ['POST', /^\/api\/link-code$/, ({ store }) => {
       if (!config.botNumber) bad('The WhatsApp bot is not set up on this server yet');
       const code = String(randomInt(100000, 1000000));
@@ -185,7 +199,7 @@ export function createApp({ db, config, send }) {
       const [file, type] = FILES[pathname];
       const data = await readFile(new URL('../public/' + file, import.meta.url));
       res.writeHead(200, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff',
-        'content-security-policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
+        'content-security-policy': csp });
       return res.end(data);
     }
     if (!pathname.startsWith('/api/')) return reply(404, 'Not found');
@@ -213,7 +227,7 @@ export function createApp({ db, config, send }) {
       return reply(200, exportCsv(store), { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="khata-${today()}.csv"` });
     for (const [method, re, fn] of routes) {
       const m = method === req.method && pathname.match(re);
-      if (m) return reply(200, fn({ store, body, params: m.slice(1) }));
+      if (m) return reply(200, await fn({ store, body, params: m.slice(1) }));
     }
     bad('Not found', 404);
   }

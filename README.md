@@ -39,11 +39,24 @@ Setup:
 ### 3. Record messages sent to customers automatically (coexistence)
 The owner writes "500 udhaar" to the customer in the WhatsApp Business app and it is recorded against that customer's number. Meta sends these as `smb_message_echoes`.
 
-Meta only allows this for numbers onboarded by a Solution Partner or Tech Provider through Embedded Signup. The onboarding screen is not part of this app. Once a number is onboarded, subscribe to `smb_message_echoes` and connect it to its store:
+Owners connect in Settings > **Connect WhatsApp Business**. The button appears once the server is set up.
 
-    npm run admin -- link-number 03001234567 <phone_number_id>
+**What Meta requires from you (the app's operator)**
+1. Be a Meta Tech Provider or Solution Partner, with Advanced Access to `whatsapp_business_management` and `whatsapp_business_messaging`.
+2. Host the app on HTTPS. In Facebook Login for Business > Settings, turn on the Client OAuth options including "Login with the JavaScript SDK", and add your domain to both Allowed domains and Valid OAuth redirect URIs.
+3. In Facebook Login for Business > Configurations, create a "WhatsApp Embedded Signup" configuration.
+4. Set `WA_APP_ID`, `WA_CONFIG_ID`, `WA_APP_SECRET` and `WA_VERIFY_TOKEN` in `.env` and restart.
+5. Point the webhook at `https://<your address>/webhook` and subscribe to `smb_message_echoes`, `smb_app_state_sync` and `account_update`.
 
-Echoes must be signed with the same Meta app's `WA_APP_SECRET`.
+**What each store needs:** WhatsApp Business app 2.24.17 or newer, opened at least every 13 days.
+
+**What the app does with the connection**
+- It uses the store's Meta token once to connect, then discards it.
+- It copies WhatsApp contact names so new customers get a real name. Contacts do not become customers by themselves.
+- It does not request old chat history, so past messages are never recorded.
+- If WhatsApp disconnects or pauses, the owner sees a warning on the home screen.
+
+If a partner onboarded the number for you, skip the button and run `npm run admin -- link-number 03001234567 <phone_number_id>`. The webhooks must still be signed with your `WA_APP_SECRET`.
 
 ### How messages are read
 - Clear messages (one amount plus udhaar/credit or wasool/received/paid/jama) are recorded.

@@ -34,6 +34,7 @@ ul { list-style: none; padding: 0; }
 .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .row > :last-child { text-align: right; flex: none; }
 .row strong { display: block; }
+.points { list-style: disc; padding-left: 20px; } .points li { margin-bottom: 8px; }
 .empty { text-align: center; padding: 48px 16px; color: var(--soft); }
 
 label { display: block; font-size: .9rem; font-weight: 600; margin-bottom: 14px; }

@@ -62,6 +62,24 @@ export function openDb(path) {
     );
     CREATE INDEX IF NOT EXISTS entry_customer ON entries(customer_id);
   `);
+  const addColumn = (table, name, type) => {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  };
+  addColumn('stores', 'wa_waba_id', 'TEXT');
+  addColumn('stores', 'wa_status', 'TEXT');            // connected | paused | disconnected
+  addColumn('stores', 'wa_connected_at', 'INTEGER');
+  addColumn('customers', 'wa_user_id', 'TEXT');        // WhatsApp may send this instead of a phone number
+  addColumn('wa_messages', 'peer_user_id', 'TEXT');
+  db.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS customer_wa_user
+      ON customers(store_id, wa_user_id) WHERE archived = 0 AND wa_user_id IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS wa_contacts (   -- names from the owner's WhatsApp contacts
+      store_id INTEGER NOT NULL REFERENCES stores(id) ON DELETE CASCADE,
+      key TEXT NOT NULL,                       -- phone digits or WhatsApp user id
+      name TEXT NOT NULL,
+      PRIMARY KEY (store_id, key)
+    );
+  `);
   return db;
 }
 

@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { tx } from './db.js';
 import { parseMessage, parseCommand } from './parser.js';
-import { addEntry, addCustomer, clearDueIfSettled, dateIn, formatMoney, getCustomer, listCustomers, normalizePhone } from './ledger.js';
+import { disconnectStore } from './connect.js';
+import { addEntry, addCustomer, addFromWhatsApp, clearDueIfSettled, dateIn, findByWhatsApp, formatMoney, getCustomer, listCustomers, normalizePhone } from './ledger.js';
 
 export function validSignature(raw, header, secret) {
   if (!secret || !header) return false;
@@ -12,8 +13,8 @@ export function validSignature(raw, header, secret) {
 
 export function makeWhatsApp(db, config, send = cloudSender(config)) {
   const getMsg = (storeId, wamid) => db.prepare('SELECT * FROM wa_messages WHERE store_id = ? AND wamid = ?').get(storeId, wamid);
-  const putMsg = (storeId, wamid, m) => Number(db.prepare(`INSERT INTO wa_messages (store_id, wamid, customer_id, peer, body, status, date)
-    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(storeId, wamid, m.customerId ?? null, m.peer ?? null, m.body ?? '', m.status, m.date).lastInsertRowid);
+  const putMsg = (storeId, wamid, m) => Number(db.prepare(`INSERT INTO wa_messages (store_id, wamid, customer_id, peer, peer_user_id, body, status, date)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(storeId, wamid, m.customerId ?? null, m.peer ?? null, m.userId ?? null, m.body ?? '', m.status, m.date).lastInsertRowid);
   const msgDate = (m) => dateIn(config.timezone, Number(m.timestamp) ? new Date(Number(m.timestamp) * 1000) : new Date());
 
   // Remove whatever a message recorded. Keeps a tombstone so late webhook retries cannot bring it back.
@@ -28,7 +29,7 @@ export function makeWhatsApp(db, config, send = cloudSender(config)) {
   }
 
   // The owner messaged a customer from their own WhatsApp Business app.
-  function handleEcho(store, m) {
+  function handleEcho(store, m, contacts = []) {
     const date = msgDate(m);
     if (m.type === 'revoke') return void retract(store, m.revoke.original_message_id, date);
     const isEdit = m.type === 'edit';
@@ -43,17 +44,44 @@ export function makeWhatsApp(db, config, send = cloudSender(config)) {
     // Ordinary conversation is never stored.
     if (status === 'ignore') return;
 
-    const peer = normalizePhone('+' + (m.to ?? ''));
+    const peer = normalizePhone('+' + (m.to ?? '')), userId = m.to_user_id ?? null;
     let customer = existing?.customer_id ? getCustomer(db, store.id, existing.customer_id) : null;
-    if (!customer && peer) customer = db.prepare('SELECT id FROM customers WHERE store_id = ? AND phone = ? AND archived = 0').get(store.id, peer);
+    customer ||= findByWhatsApp(db, store.id, peer, userId);
     let customerId = customer?.id ?? null;
-    const record = status === 'record' && (customerId || peer);
-    if (record && !customerId) customerId = addCustomer(db, store.id, { name: '+' + peer, phone: peer });
+    const record = status === 'record' && (customerId || peer || userId);
+    if (record && !customerId) {
+      const username = contacts.find((c) => userId ? c.user_id === userId : c.wa_id === m.to)?.profile?.username;
+      customerId = addFromWhatsApp(db, store.id, peer, userId, username);
+    }
 
-    const row = { customerId, peer, body, status: record ? 'recorded' : 'review', date };
-    if (msgId) db.prepare('UPDATE wa_messages SET customer_id = ?, peer = ?, body = ?, status = ? WHERE id = ?').run(customerId, peer, body, row.status, msgId);
+    const row = { customerId, peer, userId, body, status: record ? 'recorded' : 'review', date };
+    if (msgId) db.prepare('UPDATE wa_messages SET customer_id = ?, peer = ?, peer_user_id = ?, body = ?, status = ? WHERE id = ?').run(customerId, peer, userId, body, row.status, msgId);
     else msgId = putMsg(store.id, wamid, row);
     if (record) for (const e of entries) addEntry(db, store.id, customerId, { ...e, note: body.slice(0, 200), date, waMessageId: msgId });
+  }
+
+  // Names from the owner's WhatsApp contacts. They never create customers, only name them.
+  function handleContact(store, { type, action, contact }) {
+    if (type !== 'contact' || !contact) return;
+    const phone = normalizePhone('+' + (contact.phone_number ?? ''));
+    const name = String(contact.full_name || contact.first_name || '').trim().slice(0, 100);
+    for (const key of [phone, contact.user_id].filter(Boolean)) {
+      if (action === 'remove') db.prepare('DELETE FROM wa_contacts WHERE store_id = ? AND key = ?').run(store.id, key);
+      else if (name) db.prepare('INSERT INTO wa_contacts VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET name = excluded.name').run(store.id, key, name);
+    }
+    if (action === 'remove' || !name) return;
+    const c = findByWhatsApp(db, store.id, phone, contact.user_id);
+    // Replace placeholder names only, never one the owner typed.
+    if (c && (c.name === '+' + c.phone || c.name.startsWith('@') || c.name === 'WhatsApp customer'))
+      db.prepare('UPDATE customers SET name = ? WHERE id = ?').run(name, c.id);
+  }
+
+  function handleAccount(entry, value) {
+    const store = db.prepare('SELECT id, wa_connected_at FROM stores WHERE wa_waba_id = ?').get(String(value.waba_info?.waba_id ?? entry.id));
+    if (!store || Number(entry.time) < store.wa_connected_at) return; // late notice about an earlier connection
+    if (value.event === 'PARTNER_REMOVED') disconnectStore(db, store.id, 'disconnected');
+    const status = { ACCOUNT_OFFBOARDED: 'paused', ACCOUNT_RECONNECTED: 'connected' }[value.event];
+    if (status) db.prepare('UPDATE stores SET wa_status = ? WHERE id = ?').run(status, store.id);
   }
 
   function findCustomers(store, name) {
@@ -109,12 +137,15 @@ export function makeWhatsApp(db, config, send = cloudSender(config)) {
   }
 
   return function handleWebhook(payload) {
-    for (const { field, value } of (payload.entry ?? []).flatMap((e) => e.changes ?? [])) {
+    for (const { entry, field, value } of (payload.entry ?? []).flatMap((e) => (e.changes ?? []).map((c) => ({ entry: e, ...c })))) {
+      if (field === 'account_update' && value) { tx(db, () => handleAccount(entry, value)); continue; }
       const numberId = value?.metadata?.phone_number_id;
       if (!numberId) continue;
-      if (field === 'smb_message_echoes') {
+      if (field === 'smb_message_echoes' || field === 'smb_app_state_sync') {
         const store = db.prepare('SELECT * FROM stores WHERE wa_phone_number_id = ?').get(numberId);
-        if (store) for (const m of value.message_echoes ?? []) tx(db, () => handleEcho(store, m));
+        if (!store) continue;
+        if (field === 'smb_app_state_sync') tx(db, () => { for (const s of value.state_sync ?? []) handleContact(store, s); });
+        else for (const m of value.message_echoes ?? []) tx(db, () => handleEcho(store, m, value.contacts));
       } else if (field === 'messages' && numberId === config.botPhoneNumberId) {
         for (const m of value.messages ?? []) {
           if (m.type !== 'text' || !m.from) continue;

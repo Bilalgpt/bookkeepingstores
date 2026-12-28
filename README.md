@@ -27,7 +27,9 @@ Run one copy only, because the database is a single file.
 ## WhatsApp
 
 ### 1. Send from the app (works now, no setup)
-After saving an entry, tap **Send on WhatsApp**. WhatsApp opens with the message written; the owner presses send. **Send reminder** works the same way.
+After saving an entry, tap **Send on WhatsApp**. WhatsApp opens with the message written; the owner presses send. **Send reminder** works the same way. Both messages include the date and time.
+
+**Add picture** sends a photo with the message through the phone's Share screen: choose WhatsApp, then the customer. (WhatsApp links cannot carry pictures.) Photos are not stored in Khata.
 
 ### 2. Owner texts a bot number (WhatsApp Cloud API)
 The owner sends short messages to one number shared by all stores:

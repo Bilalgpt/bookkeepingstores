@@ -56,18 +56,71 @@ function standing(balance) {
   if (balance < 0) return ur ? `Aap ka advance: ${money(balance)}` : `Your advance: ${money(balance)}`;
   return ur ? 'Aap ka hisaab clear hai. Shukriya!' : 'Your account is clear. Thank you!';
 }
-function entryText(c, kind, amount, note) {
+const clock = () => new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+// An entry written for an earlier day gets only its date: the time now would be wrong for it.
+const stamp = (date) => (store.lang === 'ur' ? 'Tareekh: ' : 'Date: ') + day(date) + (date === store.today ? `, ${clock()}` : '');
+function entryText(c, kind, amount, note, date) {
   const extra = note ? ` (${note})` : '';
   const line = store.lang === 'ur'
     ? kind === 'credit' ? `aap ke khate mein ${money(amount)} udhaar likha gaya hai${extra}.` : `aap se ${money(amount)} wasool ho gaye hain${extra}.`
     : kind === 'credit' ? `${money(amount)} was added to your credit${extra}.` : `we received your payment of ${money(amount)}${extra}.`;
-  return `${store.name}\n${c.name}, ${line}\n${standing(c.balance)}`;
+  return `${store.name}\n${stamp(date)}\n\n${c.name}, ${line}\n${standing(c.balance)}`;
 }
 function reminderText(c) {
-  const due = c.due_date ? (store.lang === 'ur' ? `\nTareekh: ${day(c.due_date)}` : `\nDue: ${day(c.due_date)}`) : '';
+  const due = c.due_date ? (store.lang === 'ur' ? `\nAdaigi ki tareekh: ${day(c.due_date)}` : `\nPay by: ${day(c.due_date)}`) : '';
   return store.lang === 'ur'
-    ? `Assalam o Alaikum ${c.name},\n${store.name} par aap ka baqi hisaab ${money(c.balance)} hai.${due}\nMeharbani farma kar adaigi kar dein. Shukriya.`
-    : `Hello ${c.name},\nYour balance at ${store.name} is ${money(c.balance)}.${due}\nPlease pay when you can. Thank you.`;
+    ? `Assalam o Alaikum ${c.name},\n${stamp(store.today)}\n\n${store.name} par aap ka baqi hisaab ${money(c.balance)} hai.${due}\nMeharbani farma kar adaigi kar dein. Shukriya.`
+    : `Hello ${c.name},\n${stamp(store.today)}\n\nYour balance at ${store.name} is ${money(c.balance)}.${due}\nPlease pay when you can. Thank you.`;
+}
+
+// Shrinks the photo so it sends quickly. Redrawing it also removes the location hidden in phone photos.
+async function shrinkPhoto(file) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('That picture could not be opened. Try another one.'); });
+  const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const canvas = h('canvas', { class: 'photo', role: 'img', 'aria-label': 'Picture to send' });
+  canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(img, 0, 0, canvas.width, canvas.height); img.close();
+  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+  if (!blob) throw new Error('That picture could not be opened. Try another one.');
+  return { canvas, file: new File([blob], 'khata.jpg', { type: 'image/jpeg' }) };
+}
+
+// Text alone opens the customer's chat directly. WhatsApp links cannot carry a picture,
+// so with one we use the phone's Share screen, where the owner picks the customer.
+function sendSheet(title, c, text) {
+  let photo = null;
+  const err = h('p', { class: 'error', role: 'alert' }), slot = h('div'), send = h('div', { class: 'actions' });
+  const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    const chosen = input.files[0]; input.value = '';
+    if (!chosen) return;
+    err.textContent = '';
+    try {
+      const next = await shrinkPhoto(chosen);
+      if (!navigator.canShare?.({ files: [next.file] })) throw new Error('This browser cannot send pictures. Open WhatsApp and attach it there, or use Khata in Chrome or Safari on your phone.');
+      photo = next;
+    } catch (e) { err.textContent = e.message; }
+    draw();
+  } });
+  const share = async () => {
+    err.textContent = '';
+    const message = `${text}\n\nKhata#${c.id}`;
+    navigator.clipboard?.writeText(message).catch(() => {}); // some phones drop the caption, so it can be pasted
+    try { await navigator.share({ files: [photo.file], text: message }); closeSheet(); }
+    catch (e) { if (e.name !== 'AbortError') err.textContent = 'The picture could not be shared. Please try again.'; }
+  };
+  const draw = () => {
+    slot.replaceChildren(...(photo ? [photo.canvas, h('p', { class: 'soft' }, `Choose WhatsApp, then ${c.name}. If the message is missing, paste it: it is already copied.`)] : []));
+    send.replaceChildren(
+      h('button', { class: 'btn', type: 'button', onclick: () => input.click() }, photo ? 'Change picture' : 'Add picture'),
+      ...(photo ? [h('button', { class: 'btn', type: 'button', onclick: () => { photo = null; draw(); } }, 'Remove picture')] : []),
+      photo ? h('button', { class: 'btn payment', type: 'button', onclick: share }, 'Send with picture')
+        : h('a', { class: 'btn payment', target: '_blank', rel: 'noopener', href: waLink(c, text), onclick: () => setTimeout(closeSheet) }, 'Send on WhatsApp'));
+  };
+  draw();
+  openSheet(h('h2', {}, title), h('p', { class: 'message', dir: 'auto' }, text), input, slot, err, send,
+    h('button', { class: 'btn wide', type: 'button', onclick: closeSheet }, 'Close'));
 }
 
 // --- Connecting the store's own WhatsApp Business number through Meta's sign-up window
@@ -205,9 +258,7 @@ function entrySheet(c, kind) {
     const { customer } = await api('POST', `customers/${c.id}/entries`, { ...d, kind, amount });
     render();
     if (!customer.phone) { closeSheet(); return toast('Saved'); }
-    openSheet(h('h2', {}, 'Saved'), h('p', {}, `${customer.name}: ${standing(customer.balance)}`), h('div', { class: 'actions' },
-      h('button', { class: 'btn', onclick: closeSheet }, 'Done'),
-      h('a', { class: 'btn payment', target: '_blank', rel: 'noopener', href: waLink(customer, entryText(customer, kind, amount, d.note.trim())), onclick: () => setTimeout(closeSheet) }, 'Send on WhatsApp')));
+    sendSheet('Saved. Send it to the customer?', customer, entryText(customer, kind, amount, d.note.trim(), d.date));
   }, { cls: kind }));
 }
 
@@ -224,7 +275,7 @@ async function customerScreen(seq, id) {
       h('p', { class: 'num' }, `Took ${money(took)}, paid ${money(paid)}`)),
     h('main', {},
       h('div', { class: 'actions' },
-        c.phone && c.balance > 0 && h('a', { class: 'btn', target: '_blank', rel: 'noopener', href: waLink(c, reminderText(c)) }, 'Send reminder'),
+        c.phone && c.balance > 0 && h('button', { class: 'btn', onclick: () => sendSheet('Send reminder', c, reminderText(c)) }, 'Send reminder'),
         c.phone && h('a', { class: 'btn', href: 'tel:+' + c.phone }, 'Call'),
         !c.phone && h('button', { class: 'btn', onclick: () => customerSheet(c) }, 'Add WhatsApp number')),
       c.note && h('p', { class: 'soft' }, c.note),

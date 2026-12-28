@@ -34,6 +34,8 @@ ul { list-style: none; padding: 0; }
 .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .row > :last-child { text-align: right; flex: none; }
 .row strong { display: block; }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tint); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.photo { display: block; max-width: 100%; max-height: 34dvh; border-radius: 8px; margin: 0 auto 8px; }
 .points { list-style: disc; padding-left: 20px; } .points li { margin-bottom: 8px; }
 .empty { text-align: center; padding: 48px 16px; color: var(--soft); }
 

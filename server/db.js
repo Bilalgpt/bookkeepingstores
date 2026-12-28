@@ -70,6 +70,7 @@ export function openDb(path) {
   addColumn('stores', 'wa_connected_at', 'INTEGER');
   addColumn('customers', 'wa_user_id', 'TEXT');        // WhatsApp may send this instead of a phone number
   addColumn('wa_messages', 'peer_user_id', 'TEXT');
+  addColumn('customers', 'last_reminded', 'TEXT');
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS customer_wa_user
       ON customers(store_id, wa_user_id) WHERE archived = 0 AND wa_user_id IS NOT NULL;

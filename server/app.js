@@ -5,7 +5,7 @@ import { tx } from './db.js';
 import * as auth from './auth.js';
 import { makeWhatsApp, validSignature } from './whatsapp.js';
 import { connectStore, disconnectStore, makeGraph } from './connect.js';
-import { addCustomer, addEntry, addFromWhatsApp, clearDueIfSettled, dateIn, findByWhatsApp, getCustomer, listCustomers, MAX_AMOUNT, normalizePhone } from './ledger.js';
+import { addCustomer, addEntry, addFromWhatsApp, clearDueIfSettled, dateIn, findByWhatsApp, getCustomer, listCustomers, MAX_AMOUNT, normalizePhone, report } from './ledger.js';
 
 const FILES = {
   '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
@@ -129,6 +129,16 @@ export function createApp({ db, config, send, graph = makeGraph(config) }) {
       tx(db, () => { db.prepare('DELETE FROM entries WHERE id = ?').run(e.id); clearDueIfSettled(db, store.id, e.customer_id); });
       return {};
     }],
+    ['GET', /^\/api\/report$/, ({ store, query }) => {
+      const from = date(query.get('from'), today()), to = date(query.get('to'), today());
+      if (from > to) bad('The first day must be before the last day');
+      const left = listCustomers(db, store.id).reduce((s, c) => s + Math.max(0, c.balance), 0);
+      return { ...report(db, store.id, from, to), left, today: today() };
+    }],
+    ['POST', /^\/api\/customers\/(\d+)\/reminded$/, ({ store, params }) => {
+      db.prepare('UPDATE customers SET last_reminded = ? WHERE id = ?').run(today(), customerOr404(store, params[0]).id);
+      return {};
+    }],
     ['GET', /^\/api\/inbox$/, ({ store }) => db.prepare(`SELECT w.id, w.body, w.peer, w.date, w.customer_id, c.name AS customer_name
       FROM wa_messages w LEFT JOIN customers c ON c.id = w.customer_id AND c.archived = 0
       WHERE w.store_id = ? AND w.status = 'review' ORDER BY w.id DESC LIMIT 200`).all(store.id)],
@@ -227,7 +237,7 @@ export function createApp({ db, config, send, graph = makeGraph(config) }) {
       return reply(200, exportCsv(store), { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="khata-${today()}.csv"` });
     for (const [method, re, fn] of routes) {
       const m = method === req.method && pathname.match(re);
-      if (m) return reply(200, await fn({ store, body, params: m.slice(1) }));
+      if (m) return reply(200, await fn({ store, body, query: url.searchParams, params: m.slice(1) }));
     }
     bad('Not found', 404);
   }

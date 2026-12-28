@@ -2,6 +2,9 @@
 
 A credit (udhaar) ledger for small stores: who took what, who paid, what is left, and when they promised to pay. It runs in the phone's browser.
 
+- **Earnings:** money received and credit given today, in the last 7 days, this month, last month, or on chosen days. It counts payments recorded here, not cash sales or profit.
+- **Send reminders:** the total left to collect and everyone who owes, overdue first. Each reminder is sent with one tap at a time, because WhatsApp links open one chat each.
+
 ## Run it
 
 Needs Node 22.13 or newer. There is nothing to install.

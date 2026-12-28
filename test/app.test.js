@@ -177,3 +177,22 @@ test('sign-up limit is per visitor behind a proxy', async () => {
   assert.equal(await signup('2.2.2.2'), 400);
   proxied.closeAllConnections(); proxied.close();
 });
+
+test('earnings for chosen days, and reminder dates', async () => {
+  const c = client();
+  await c('POST', '/api/signup', { name: 'Store C', phone: '03003333333', password: 'password3' });
+  const { data: { id } } = await c('POST', '/api/customers', { name: 'Hina', phone: '03451112222' });
+  const add = (kind, amount, date) => c('POST', `/api/customers/${id}/entries`, { kind, amount, date });
+  await add('credit', 100000, '2026-10-31'); await add('payment', 20000, '2026-11-01');
+  await add('payment', 30000, '2026-11-30'); await add('payment', 5000, '2026-12-01');
+  const { data } = await c('GET', '/api/report?from=2026-11-01&to=2026-11-30');
+  assert.deepEqual([data.received, data.credit, data.left, data.customers.length], [50000, 0, 45000, 1]);
+  assert.equal((await c('GET', '/api/report?from=2026-10-31&to=2026-10-31')).data.credit, 100000);
+  assert.equal((await c('GET', '/api/report?from=2026-12-02&to=2026-12-01')).status, 400);
+  assert.equal((await c('GET', '/api/report?from=junk')).status, 400);
+  assert.ok(!(await a('GET', '/api/report?from=2026-01-01&to=2026-12-31')).data.customers.some((x) => x.name === 'Hina'));
+  assert.equal((await a('POST', `/api/customers/${id}/reminded`)).status, 404);
+  assert.equal((await c('POST', `/api/customers/${id}/reminded`)).status, 200);
+  const list = (await c('GET', '/api/customers')).data;
+  assert.equal(list.customers[0].last_reminded, list.today);
+});

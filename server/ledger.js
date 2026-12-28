@@ -20,7 +20,7 @@ const BALANCE = `COALESCE((SELECT SUM(CASE kind WHEN 'credit' THEN amount ELSE -
   FROM entries e WHERE e.customer_id = c.id), 0)`;
 
 export function listCustomers(db, storeId) {
-  return db.prepare(`SELECT c.id, c.name, c.phone, c.note, c.due_date, ${BALANCE} AS balance,
+  return db.prepare(`SELECT c.id, c.name, c.phone, c.note, c.due_date, c.last_reminded, ${BALANCE} AS balance,
       (SELECT MAX(date) FROM entries e WHERE e.customer_id = c.id) AS last_date
     FROM customers c WHERE store_id = ? AND archived = 0 ORDER BY name COLLATE NOCASE`).all(storeId);
 }
@@ -28,6 +28,18 @@ export function listCustomers(db, storeId) {
 export function getCustomer(db, storeId, id) {
   return db.prepare(`SELECT c.id, c.name, c.phone, c.note, c.due_date, ${BALANCE} AS balance
     FROM customers c WHERE store_id = ? AND id = ? AND archived = 0`).get(storeId, id);
+}
+
+// Money received and credit given between two dates, both included.
+export function report(db, storeId, from, to) {
+  const customers = db.prepare(`SELECT c.id, c.name, c.archived,
+      SUM(CASE kind WHEN 'payment' THEN amount ELSE 0 END) AS received,
+      SUM(CASE kind WHEN 'credit' THEN amount ELSE 0 END) AS credit
+    FROM entries e JOIN customers c ON c.id = e.customer_id
+    WHERE c.store_id = ? AND e.date BETWEEN ? AND ?
+    GROUP BY c.id ORDER BY received DESC, c.name COLLATE NOCASE`).all(storeId, from, to);
+  const sum = (k) => customers.reduce((s, c) => s + c[k], 0);
+  return { from, to, received: sum('received'), credit: sum('credit'), customers };
 }
 
 export function clearDueIfSettled(db, storeId, customerId) {

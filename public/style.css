@@ -34,6 +34,10 @@ ul { list-style: none; padding: 0; }
 .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .row > :last-child { text-align: right; flex: none; }
 .row strong { display: block; }
+.actions.top { margin-top: 0; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .pair label { min-width: 0; }
+.totals { margin-bottom: 20px; } .foot { margin-top: 14px; }
+li.row { cursor: default; } .who { text-decoration: none; flex: 1; } .who > span { display: block; }
 .message { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--tint); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
 .photo { display: block; max-width: 100%; max-height: 34dvh; border-radius: 8px; margin: 0 auto 8px; }
 .points { list-style: disc; padding-left: 20px; } .points li { margin-bottom: 8px; }
